@@ -276,10 +276,16 @@ public class DriveCommands {
 
     /**
      * Auto-align to the nearest AprilTag such that the robot's bumpers are parallel to the tag face and the robot ends
-     * 0.2 meters to the tag's right side with a fixed forward standoff. Uses profiled PIDs for translation and
-     * rotation. Works on both real and sim since tag layout is available in both.
+     * at a configurable lateral offset from the tag's centerline (positive = to the tag's +Y side, i.e., tag's right).
+     * Uses profiled PIDs for translation and rotation. Works on both real and sim since tag layout is available in
+     * both.
+     *
+     * @param drive The drive subsystem
+     * @param vision The vision subsystem (for context; current implementation uses the field layout directly)
+     * @param lateralOffsetMeters Lateral offset relative to the tag frame (+Y is tag's right, -Y is tag's left)
      */
-    public static Command autoAlignToNearestTag(Drive drive, Vision vision) {
+    public static Command autoAlignToNearestTagWithLateralOffset(
+            Drive drive, Vision vision, double lateralOffsetMeters) {
         // PID for heading control (use gentler gains than joystick snap)
         final double kP = 3.0;
         final double kD = 0.3;
@@ -351,13 +357,13 @@ public class DriveCommands {
                             omega = MathUtil.clamp(omega, -maxOmega, maxOmega);
 
                             // Compute target point at a fixed standoff in front of the tag (along tag +X normal)
-                            // and 0.2 m to the right of the tag (along tag +Y)
+                            // and specified lateral offset along tag +Y (positive = right of tag, negative = left)
                             double approachDistance = ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE;
                             Translation2d tagTranslation = nearestTagPose.getTranslation();
                             Translation2d standoff = new Translation2d(approachDistance, 0.0).rotateBy(tagYaw);
-                            Translation2d rightOffset = new Translation2d(0.0, 0.2).rotateBy(tagYaw);
+                            Translation2d lateralOffset = new Translation2d(0.0, lateralOffsetMeters).rotateBy(tagYaw);
                             Translation2d targetPoint =
-                                    tagTranslation.plus(standoff).plus(rightOffset);
+                                    tagTranslation.plus(standoff).plus(lateralOffset);
 
                             // Field-relative velocity commands from profiled PIDs
                             double vxCmd = xController.calculate(pose.getX(), targetPoint.getX());
@@ -409,11 +415,16 @@ public class DriveCommands {
                     Translation2d tagTranslation2 = nearestTagPose2.getTranslation();
                     Translation2d standoff2 =
                             new Translation2d(ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE, 0.0).rotateBy(tagYaw2);
-                    Translation2d rightOffset2 = new Translation2d(0.0, 0.2).rotateBy(tagYaw2);
-                    Translation2d target2 = tagTranslation2.plus(standoff2).plus(rightOffset2);
+                    Translation2d lateralOffset2 = new Translation2d(0.0, lateralOffsetMeters).rotateBy(tagYaw2);
+                    Translation2d target2 = tagTranslation2.plus(standoff2).plus(lateralOffset2);
                     double posErr = target2.getDistance(p.getTranslation());
                     return angleController.atGoal() && posErr < 0.03; // 3cm
                 })
                 .finallyDo(() -> drive.stop());
+    }
+
+    /** Backwards-compatible helper that aligns to the tag's right side by 0.2 m, matching previous behavior. */
+    public static Command autoAlignToNearestTag(Drive drive, Vision vision) {
+        return autoAlignToNearestTagWithLateralOffset(drive, vision, 0.2);
     }
 }

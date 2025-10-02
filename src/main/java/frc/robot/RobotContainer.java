@@ -51,6 +51,9 @@ public class RobotContainer {
     private final Drive drive;
     private final Vision vision;
     private ElevatorSim elevatorSim = null;
+    // Elevator control (SIM): discrete setpoints and current index for POV stepping
+    private final double[] elevatorSetpointsMeters = new double[] {0.60, 1.00, 1.50, 2.1};
+    private int elevatorSetpointIndex = -1; // -1 indicates "below first" so first UP goes to index 0
 
     private SwerveDriveSimulation driveSimulation = null;
     // Publishes simulated 2D pose (Pose2d) to NetworkTables during SIM
@@ -164,8 +167,10 @@ public class RobotContainer {
         // Switch to X pattern when X button is pressed
         controller.x().onTrue(Commands.runOnce(drive::stopWithX, drive));
 
-        // Auto-align to nearest AprilTag while holding right bumper
-        controller.rightBumper().whileTrue(DriveCommands.autoAlignToNearestTag(drive, vision));
+        // Auto-align to nearest AprilTag while holding right trigger/bumper style: keep existing right bumper binding
+        controller.rightBumper().whileTrue(DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, 0.18));
+
+        controller.leftBumper().whileTrue(DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, -0.18));
 
         // Reset gyro / odometry
         final Runnable resetGyro = Constants.currentMode == Constants.Mode.SIM
@@ -175,12 +180,33 @@ public class RobotContainer {
                 : () -> drive.setPose(new Pose2d(drive.getPose().getTranslation(), new Rotation2d())); // zero gyro
         controller.start().onTrue(Commands.runOnce(resetGyro, drive).ignoringDisable(true));
 
-        // Example Coral Placement Code
-        // TODO: delete these code for your own project
+        // Example Coral Placement + Elevator (SIM only)
+        // TODO: delete/replace this example code for your own project
         if (Constants.currentMode == Constants.Mode.SIM) {
-            // A button: teleport elevator to 1.75 m (top of carriage)
+            // POV Up/Down: step elevator setpoint up/down through predefined positions
             if (elevatorSim != null) {
-                controller.a().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(1.50), elevatorSim));
+                // Step up one setpoint on POV Up press
+                controller
+                        .povUp()
+                        .onTrue(Commands.runOnce(
+                                () -> {
+                                    elevatorSetpointIndex =
+                                            Math.min(elevatorSetpointIndex + 1, elevatorSetpointsMeters.length - 1);
+                                    elevatorSim.setDesiredTopMeters(elevatorSetpointsMeters[elevatorSetpointIndex]);
+                                },
+                                elevatorSim));
+
+                // Step down one setpoint on POV Down press (quality-of-life addition)
+                controller
+                        .povDown()
+                        .onTrue(Commands.runOnce(
+                                () -> {
+                                    elevatorSetpointIndex = Math.max(elevatorSetpointIndex - 1, -1);
+                                    if (elevatorSetpointIndex >= 0) {
+                                        elevatorSim.setDesiredTopMeters(elevatorSetpointsMeters[elevatorSetpointIndex]);
+                                    }
+                                },
+                                elevatorSim));
             }
             // Y button: shoot/summon a Coral with its center at the carriage top (same X/Y/Z),
             // 35° below horizontal in the opposite (rearward) direction at 8 m/s.
@@ -205,7 +231,15 @@ public class RobotContainer {
                             Degrees.of(-35)))));
             // B button: teleport elevator to lowest position (top of carriage = 0.25 m)
             if (elevatorSim != null) {
-                controller.b().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(0.25), elevatorSim));
+                controller
+                        .b()
+                        .onTrue(Commands.runOnce(
+                                () -> {
+                                    elevatorSim.setDesiredTopMeters(0.25);
+                                    // Reset stepping so next POV Up goes to the first setpoint (0.60 m)
+                                    elevatorSetpointIndex = -1;
+                                },
+                                elevatorSim));
             }
         }
     }
