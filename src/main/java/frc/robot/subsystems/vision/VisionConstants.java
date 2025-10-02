@@ -27,9 +27,13 @@ public class VisionConstants {
     public static String camera1Name = "camera_1";
 
     // Robot to camera transforms
-    // (Not used by Limelight, configure in web UI instead)
-    public static Transform3d robotToCamera0 = new Transform3d(0.2, 0.0, 0.2, new Rotation3d(0.0, -0.4, 0.0));
-    public static Transform3d robotToCamera1 = new Transform3d(-0.2, 0.0, 0.2, new Rotation3d(0.0, -0.4, Math.PI));
+    // Note: Limelight mount is configured in the Limelight web UI. These transforms are used by
+    // PhotonVision and our sim/visualization (Mechanism2d) to draw the cameras. Z is height in meters.
+    // Place cameras slightly above the bumpers (bellypan level) with a 15° upward tilt.
+    public static Transform3d robotToCamera0 =
+        new Transform3d(0.20, 0.00, 0.10, new Rotation3d(0.0, Math.toRadians(15.0), 0.0));
+    public static Transform3d robotToCamera1 =
+        new Transform3d(-0.20, 0.00, 0.10, new Rotation3d(0.0, Math.toRadians(15.0), Math.PI));
 
     // Basic filtering thresholds
     public static double maxAmbiguity = 0.3;

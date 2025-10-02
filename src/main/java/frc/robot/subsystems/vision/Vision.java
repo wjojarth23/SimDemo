@@ -24,6 +24,11 @@ import edu.wpi.first.math.numbers.N1;
 import edu.wpi.first.math.numbers.N3;
 import edu.wpi.first.wpilibj.Alert;
 import edu.wpi.first.wpilibj.Alert.AlertType;
+import edu.wpi.first.wpilibj.smartdashboard.Mechanism2d;
+import edu.wpi.first.wpilibj.smartdashboard.MechanismLigament2d;
+import edu.wpi.first.wpilibj.smartdashboard.MechanismRoot2d;
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
+import edu.wpi.first.wpilibj.util.Color8Bit;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import frc.robot.subsystems.vision.VisionIO.PoseObservationType;
 import java.util.LinkedList;
@@ -35,6 +40,16 @@ public class Vision extends SubsystemBase {
     private final VisionIO[] io;
     private final VisionIOInputsAutoLogged[] inputs;
     private final Alert[] disconnectedAlerts;
+
+    // Simple Mechanism2d visualization for camera positions
+    private final Mechanism2d mech2d = new Mechanism2d(2.0, 2.5);
+    // Draw cameras in X-Z plane (Z is vertical in robot frame). Mechanism2d Y axis represents height here.
+    private final MechanismRoot2d cam0Root = mech2d.getRoot("cam0", robotToCamera0.getX() + 1.0, robotToCamera0.getZ());
+    private final MechanismRoot2d cam1Root = mech2d.getRoot("cam1", robotToCamera1.getX() + 1.0, robotToCamera1.getZ());
+    private final MechanismLigament2d cam0Lig =
+            new MechanismLigament2d("cam0Cube", 0.08, 0.0, 8.0, new Color8Bit(0, 120, 255));
+    private final MechanismLigament2d cam1Lig =
+            new MechanismLigament2d("cam1Cube", 0.08, 0.0, 8.0, new Color8Bit(120, 255, 0));
 
     public Vision(VisionConsumer consumer, VisionIO... io) {
         this.consumer = consumer;
@@ -52,6 +67,11 @@ public class Vision extends SubsystemBase {
             disconnectedAlerts[i] =
                     new Alert("Vision camera " + Integer.toString(i) + " is disconnected.", AlertType.kWarning);
         }
+
+        // Attach camera "cubes" to roots and publish the mechanism once
+        cam0Root.append(cam0Lig);
+        cam1Root.append(cam1Lig);
+        SmartDashboard.putData("Vision/CameraMechanism", mech2d);
     }
 
     /**

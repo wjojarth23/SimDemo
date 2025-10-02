@@ -44,6 +44,12 @@ public class DriveCommands {
     private static final double ANGLE_KD = 0.4;
     private static final double ANGLE_MAX_VELOCITY = 8.0;
     private static final double ANGLE_MAX_ACCELERATION = 20.0;
+    // Auto-align translational controls
+    private static final double AUTO_ALIGN_MAX_LIN_VEL = 2.0; // m/s
+    private static final double AUTO_ALIGN_MAX_LIN_ACC = 3.0; // m/s^2
+    private static final double AUTO_ALIGN_CLEARANCE = 0.10; // m bumper-to-tag clearance
+    // Approximate center-to-front-bumper distance (adjust for your robot)
+    private static final double ROBOT_CENTER_TO_FRONT = 0.40; // m
     private static final double FF_START_DELAY = 2.0; // Secs
     private static final double FF_RAMP_RATE = 0.1; // Volts/Sec
     private static final double WHEEL_RADIUS_MAX_VELOCITY = 0.25; // Rad/Sec
@@ -74,8 +80,9 @@ public class DriveCommands {
                     Translation2d linearVelocity =
                             getLinearVelocityFromJoysticks(xSupplier.getAsDouble(), ySupplier.getAsDouble());
 
-                    // Apply rotation deadband
+                    // Apply rotation deadband and clamp tiny values to kill slow drift
                     double omega = MathUtil.applyDeadband(omegaSupplier.getAsDouble(), DEADBAND);
+                    if (Math.abs(omega) < 0.02) omega = 0.0;
 
                     // Square rotation value for more precise control
                     omega = Math.copySign(omega * omega, omega);
@@ -285,18 +292,26 @@ public class DriveCommands {
         angleController.enableContinuousInput(-Math.PI, Math.PI);
         angleController.setTolerance(Units.degreesToRadians(1.5)); // ~1.5 deg
 
+        // Field-relative translational profiled PIDs and smoothing
+        final double kPLin = 2.0;
+        final double kDLin = 0.2;
+        ProfiledPIDController xController = new ProfiledPIDController(
+                kPLin, 0.0, kDLin, new TrapezoidProfile.Constraints(AUTO_ALIGN_MAX_LIN_VEL, AUTO_ALIGN_MAX_LIN_ACC));
+        ProfiledPIDController yController = new ProfiledPIDController(
+                kPLin, 0.0, kDLin, new TrapezoidProfile.Constraints(AUTO_ALIGN_MAX_LIN_VEL, AUTO_ALIGN_MAX_LIN_ACC));
+        SlewRateLimiter vxLimiter = new SlewRateLimiter(AUTO_ALIGN_MAX_LIN_ACC);
+        SlewRateLimiter vyLimiter = new SlewRateLimiter(AUTO_ALIGN_MAX_LIN_ACC);
+
         return Commands.run(
                         () -> {
                             // Current robot pose and heading
                             Pose2d pose = drive.getPose();
 
-                            // Quick assist: if a camera reports a visible target, we can bias toward that yaw directly
-                            // This keeps behavior consistent with the vision subsystem in both real and sim.
-                            // We try camera 0 then 1; if both are effectively zero, fall back to geometric.
-                            Rotation2d visionYaw = vision.getTargetX(0);
+                            // Only use the green camera (camera index 1) for yaw correction
+                            Rotation2d visionYaw = vision.getTargetX(1);
                             Rotation2d desiredHeading;
 
-                            // Find nearest AprilTag on the field
+                            // Find nearest AprilTag on the field (filter to tags not more than 1m above robot)
                             var tags = VisionConstants.aprilTagLayout.getTags();
                             if (tags.isEmpty()) {
                                 drive.stop();
@@ -306,6 +321,7 @@ public class DriveCommands {
                             double minDist = Double.POSITIVE_INFINITY;
                             Translation2d nearest = null;
                             for (var tag : tags) {
+                                if (tag.pose.getZ() > 1.0) continue; // height filter
                                 var tagPose = tag.pose.toPose2d();
                                 double dist = tagPose.getTranslation().getDistance(pose.getTranslation());
                                 if (dist < minDist) {
@@ -319,18 +335,11 @@ public class DriveCommands {
                                 return;
                             }
 
-                            // If vision sees a target, prioritize pointing at it directly (tx ~ yaw error)
-                            if (Math.abs(visionYaw.getRadians()) < 1e-3) {
-                                // Try second camera if first didn't see anything meaningful
-                                Rotation2d yaw1 = vision.getTargetX(1);
-                                if (Math.abs(yaw1.getRadians()) > 1e-3) {
-                                    visionYaw = yaw1;
-                                }
-                            }
-
                             if (Math.abs(visionYaw.getRadians()) > 1e-3) {
-                                // Setpoint = current + error so the controller acts in the correct direction
-                                desiredHeading = pose.getRotation().plus(visionYaw);
+                                // Limelight tx is positive when target is to the right of crosshair.
+                                // Robot coordinate is CCW-positive, so rotate CW (negative) when tx > 0.
+                                // Therefore desired heading = current - tx.
+                                desiredHeading = pose.getRotation().minus(visionYaw);
                             } else {
                                 // Desired heading: from robot to nearest tag
                                 desiredHeading =
@@ -349,12 +358,72 @@ public class DriveCommands {
                             }
                             omega = MathUtil.clamp(omega, -maxOmega, maxOmega);
 
-                            // Send pure rotation command
-                            drive.runVelocity(new ChassisSpeeds(0.0, 0.0, omega));
+                            // Compute target point from tag toward robot by the approach distance (fix sign)
+                            double approachDistance = ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE;
+                            Translation2d tagToRobot = pose.getTranslation().minus(nearest);
+                            if (tagToRobot.getNorm() < 1e-6) {
+                                tagToRobot = new Translation2d(1e-3, 0.0);
+                            }
+                            Rotation2d tagToRobotDir = new Rotation2d(tagToRobot.getX(), tagToRobot.getY());
+                            Translation2d targetPoint =
+                                    nearest.plus(new Translation2d(approachDistance, 0.0).rotateBy(tagToRobotDir));
+
+                            // Field-relative velocity commands from profiled PIDs
+                            double vxCmd = xController.calculate(pose.getX(), targetPoint.getX());
+                            double vyCmd = yController.calculate(pose.getY(), targetPoint.getY());
+
+                            // Clamp overall linear speed to max
+                            double linMag = Math.hypot(vxCmd, vyCmd);
+                            if (linMag > AUTO_ALIGN_MAX_LIN_VEL && linMag > 1e-6) {
+                                double scale = AUTO_ALIGN_MAX_LIN_VEL / linMag;
+                                vxCmd *= scale;
+                                vyCmd *= scale;
+                            }
+
+                            // Smooth acceleration/deceleration to the capped velocities
+                            vxCmd = vxLimiter.calculate(vxCmd);
+                            vyCmd = vyLimiter.calculate(vyCmd);
+
+                            // Apply field-relative speeds (no alliance flip; tag positions are absolute)
+                            ChassisSpeeds speeds = new ChassisSpeeds(vxCmd, vyCmd, omega);
+                            drive.runVelocity(ChassisSpeeds.fromFieldRelativeSpeeds(speeds, drive.getRotation()));
                         },
                         drive)
-                .beforeStarting(() -> angleController.reset(drive.getRotation().getRadians()))
-                .until(() -> angleController.atGoal())
+                .beforeStarting(() -> {
+                    angleController.reset(drive.getRotation().getRadians());
+                    Pose2d p = drive.getPose();
+                    xController.reset(p.getX());
+                    yController.reset(p.getY());
+                    vxLimiter.reset(0.0);
+                    vyLimiter.reset(0.0);
+                })
+                .until(() -> {
+                    // End when at angle goal and within ~3 cm of the target point
+                    Pose2d p = drive.getPose();
+                    var tags = VisionConstants.aprilTagLayout.getTags();
+                    double minDist2 = Double.POSITIVE_INFINITY;
+                    Translation2d nearest2 = null;
+                    for (var tag : tags) {
+                        if (tag.pose.getZ() > 1.0) continue;
+                        var tp2d = tag.pose.toPose2d();
+                        double d = tp2d.getTranslation().getDistance(p.getTranslation());
+                        if (d < minDist2) {
+                            minDist2 = d;
+                            nearest2 = tp2d.getTranslation();
+                        }
+                    }
+                    if (nearest2 == null) return true; // nothing valid; bail out
+                    Translation2d tagToRobot2 = p.getTranslation().minus(nearest2);
+                    if (tagToRobot2.getNorm() < 1e-6) {
+                        tagToRobot2 = new Translation2d(1e-3, 0.0);
+                    }
+                    Rotation2d tagToRobotDir2 = new Rotation2d(tagToRobot2.getX(), tagToRobot2.getY());
+                    Translation2d target2 =
+                            nearest2.plus(new Translation2d(ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE, 0.0)
+                                    .rotateBy(tagToRobotDir2));
+                    double posErr = target2.getDistance(p.getTranslation());
+                    return angleController.atGoal() && posErr < 0.03; // 3cm
+                })
                 .finallyDo(() -> drive.stop());
     }
 }
