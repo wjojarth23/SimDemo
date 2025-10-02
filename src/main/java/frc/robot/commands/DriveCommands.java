@@ -275,8 +275,9 @@ public class DriveCommands {
     }
 
     /**
-     * Rotate-in-place command: point the robot at the nearest AprilTag using a profiled PID on heading. Works on both
-     * real and sim since heading and tag layout are available in both.
+     * Auto-align to the nearest AprilTag such that the robot's bumpers are parallel to the tag face and the robot
+     * ends 0.2 meters to the tag's right side with a fixed forward standoff. Uses profiled PIDs for translation and
+     * rotation. Works on both real and sim since tag layout is available in both.
      */
     public static Command autoAlignToNearestTag(Drive drive, Vision vision) {
         // PID for heading control (use gentler gains than joystick snap)
@@ -307,10 +308,6 @@ public class DriveCommands {
                             // Current robot pose and heading
                             Pose2d pose = drive.getPose();
 
-                            // Only use the green camera (camera index 1) for yaw correction
-                            Rotation2d visionYaw = vision.getTargetX(1);
-                            Rotation2d desiredHeading;
-
                             // Find nearest AprilTag on the field (filter to tags not more than 1m above robot)
                             var tags = VisionConstants.aprilTagLayout.getTags();
                             if (tags.isEmpty()) {
@@ -319,32 +316,26 @@ public class DriveCommands {
                             }
 
                             double minDist = Double.POSITIVE_INFINITY;
-                            Translation2d nearest = null;
+                            Pose2d nearestTagPose = null;
                             for (var tag : tags) {
                                 if (tag.pose.getZ() > 1.0) continue; // height filter
-                                var tagPose = tag.pose.toPose2d();
-                                double dist = tagPose.getTranslation().getDistance(pose.getTranslation());
+                                var tagPose2d = tag.pose.toPose2d();
+                                double dist = tagPose2d.getTranslation().getDistance(pose.getTranslation());
                                 if (dist < minDist) {
                                     minDist = dist;
-                                    nearest = tagPose.getTranslation();
+                                    nearestTagPose = tagPose2d;
                                 }
                             }
 
-                            if (nearest == null) {
+                            if (nearestTagPose == null) {
                                 drive.stop();
                                 return;
                             }
 
-                            if (Math.abs(visionYaw.getRadians()) > 1e-3) {
-                                // Limelight tx is positive when target is to the right of crosshair.
-                                // Robot coordinate is CCW-positive, so rotate CW (negative) when tx > 0.
-                                // Therefore desired heading = current - tx.
-                                desiredHeading = pose.getRotation().minus(visionYaw);
-                            } else {
-                                // Desired heading: from robot to nearest tag
-                                desiredHeading =
-                                        new Rotation2d(nearest.getX() - pose.getX(), nearest.getY() - pose.getY());
-                            }
+                            // Desired heading: make bumpers parallel to the tag (drive along the tag plane)
+                            // Choose to align robot forward with the tag's +Y ("to the right") direction
+                            Rotation2d tagYaw = nearestTagPose.getRotation();
+                            Rotation2d desiredHeading = tagYaw.plus(Rotation2d.fromDegrees(90.0));
 
                             // PID calculate angular velocity (rad/s)
                             double omega = angleController.calculate(
@@ -358,15 +349,13 @@ public class DriveCommands {
                             }
                             omega = MathUtil.clamp(omega, -maxOmega, maxOmega);
 
-                            // Compute target point from tag toward robot by the approach distance (fix sign)
+                            // Compute target point at a fixed standoff in front of the tag (along tag +X normal)
+                            // and 0.2 m to the right of the tag (along tag +Y)
                             double approachDistance = ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE;
-                            Translation2d tagToRobot = pose.getTranslation().minus(nearest);
-                            if (tagToRobot.getNorm() < 1e-6) {
-                                tagToRobot = new Translation2d(1e-3, 0.0);
-                            }
-                            Rotation2d tagToRobotDir = new Rotation2d(tagToRobot.getX(), tagToRobot.getY());
-                            Translation2d targetPoint =
-                                    nearest.plus(new Translation2d(approachDistance, 0.0).rotateBy(tagToRobotDir));
+                            Translation2d tagTranslation = nearestTagPose.getTranslation();
+                            Translation2d standoff = new Translation2d(approachDistance, 0.0).rotateBy(tagYaw);
+                            Translation2d rightOffset = new Translation2d(0.0, 0.2).rotateBy(tagYaw);
+                            Translation2d targetPoint = tagTranslation.plus(standoff).plus(rightOffset);
 
                             // Field-relative velocity commands from profiled PIDs
                             double vxCmd = xController.calculate(pose.getX(), targetPoint.getX());
@@ -400,27 +389,26 @@ public class DriveCommands {
                 .until(() -> {
                     // End when at angle goal and within ~3 cm of the target point
                     Pose2d p = drive.getPose();
-                    var tags = VisionConstants.aprilTagLayout.getTags();
+                    var tags2 = VisionConstants.aprilTagLayout.getTags();
                     double minDist2 = Double.POSITIVE_INFINITY;
-                    Translation2d nearest2 = null;
-                    for (var tag : tags) {
+                    Pose2d nearestTagPose2 = null;
+                    for (var tag : tags2) {
                         if (tag.pose.getZ() > 1.0) continue;
                         var tp2d = tag.pose.toPose2d();
                         double d = tp2d.getTranslation().getDistance(p.getTranslation());
                         if (d < minDist2) {
                             minDist2 = d;
-                            nearest2 = tp2d.getTranslation();
+                            nearestTagPose2 = tp2d;
                         }
                     }
-                    if (nearest2 == null) return true; // nothing valid; bail out
-                    Translation2d tagToRobot2 = p.getTranslation().minus(nearest2);
-                    if (tagToRobot2.getNorm() < 1e-6) {
-                        tagToRobot2 = new Translation2d(1e-3, 0.0);
-                    }
-                    Rotation2d tagToRobotDir2 = new Rotation2d(tagToRobot2.getX(), tagToRobot2.getY());
-                    Translation2d target2 =
-                            nearest2.plus(new Translation2d(ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE, 0.0)
-                                    .rotateBy(tagToRobotDir2));
+                    if (nearestTagPose2 == null) return true; // nothing valid; bail out
+
+                    Rotation2d tagYaw2 = nearestTagPose2.getRotation();
+                    Translation2d tagTranslation2 = nearestTagPose2.getTranslation();
+                    Translation2d standoff2 = new Translation2d(ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE, 0.0)
+                            .rotateBy(tagYaw2);
+                    Translation2d rightOffset2 = new Translation2d(0.0, 0.2).rotateBy(tagYaw2);
+                    Translation2d target2 = tagTranslation2.plus(standoff2).plus(rightOffset2);
                     double posErr = target2.getDistance(p.getTranslation());
                     return angleController.atGoal() && posErr < 0.03; // 3cm
                 })
