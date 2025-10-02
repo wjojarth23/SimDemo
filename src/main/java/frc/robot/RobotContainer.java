@@ -15,8 +15,7 @@ package frc.robot;
 
 import static edu.wpi.first.units.Units.*;
 import static edu.wpi.first.units.Units.Degrees;
-import static frc.robot.subsystems.vision.VisionConstants.*;
-import static frc.robot.subsystems.vision.VisionConstants.robotToCamera1;
+// (No static VisionConstants imports needed for Limelight sim wiring)
 
 import com.pathplanner.lib.auto.AutoBuilder;
 import edu.wpi.first.math.geometry.Pose2d;
@@ -107,10 +106,8 @@ public class RobotContainer {
                         driveSimulation::setSimulationWorldPose);
                 vision = new Vision(
                         drive,
-                        new VisionIOPhotonVisionSim(
-                                camera0Name, robotToCamera0, driveSimulation::getSimulatedDriveTrainPose),
-                        new VisionIOPhotonVisionSim(
-                                camera1Name, robotToCamera1, driveSimulation::getSimulatedDriveTrainPose));
+                        new VisionIOLimelightSim(driveSimulation::getSimulatedDriveTrainPose),
+                        new VisionIOLimelightSim(driveSimulation::getSimulatedDriveTrainPose));
 
                 // Elevator (pure visualization sim)
                 elevatorSim = new ElevatorSim();
@@ -166,6 +163,9 @@ public class RobotContainer {
 
         // Switch to X pattern when X button is pressed
         controller.x().onTrue(Commands.runOnce(drive::stopWithX, drive));
+
+        // Auto-align to nearest AprilTag while holding right bumper
+        controller.rightBumper().whileTrue(DriveCommands.autoAlignToNearestTag(drive, vision));
 
         // Reset gyro / odometry
         final Runnable resetGyro = Constants.currentMode == Constants.Mode.SIM

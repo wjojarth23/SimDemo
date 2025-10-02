@@ -29,6 +29,8 @@ import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import frc.robot.subsystems.drive.Drive;
+import frc.robot.subsystems.vision.Vision;
+import frc.robot.subsystems.vision.VisionConstants;
 import java.text.DecimalFormat;
 import java.text.NumberFormat;
 import java.util.LinkedList;
@@ -263,5 +265,96 @@ public class DriveCommands {
         double[] positions = new double[4];
         Rotation2d lastAngle = new Rotation2d();
         double gyroDelta = 0.0;
+    }
+
+    /**
+     * Rotate-in-place command: point the robot at the nearest AprilTag using a profiled PID on heading. Works on both
+     * real and sim since heading and tag layout are available in both.
+     */
+    public static Command autoAlignToNearestTag(Drive drive, Vision vision) {
+        // PID for heading control (use gentler gains than joystick snap)
+        final double kP = 3.0;
+        final double kD = 0.3;
+        final double maxVel = 5.0; // rad/s
+        final double maxAcc = 10.0; // rad/s^2
+        final double stopErrorRad = Units.degreesToRadians(0.5);
+        final double maxOmega = 3.0; // rad/s clamp
+
+        ProfiledPIDController angleController =
+                new ProfiledPIDController(kP, 0.0, kD, new TrapezoidProfile.Constraints(maxVel, maxAcc));
+        angleController.enableContinuousInput(-Math.PI, Math.PI);
+        angleController.setTolerance(Units.degreesToRadians(1.5)); // ~1.5 deg
+
+        return Commands.run(
+                        () -> {
+                            // Current robot pose and heading
+                            Pose2d pose = drive.getPose();
+
+                            // Quick assist: if a camera reports a visible target, we can bias toward that yaw directly
+                            // This keeps behavior consistent with the vision subsystem in both real and sim.
+                            // We try camera 0 then 1; if both are effectively zero, fall back to geometric.
+                            Rotation2d visionYaw = vision.getTargetX(0);
+                            Rotation2d desiredHeading;
+
+                            // Find nearest AprilTag on the field
+                            var tags = VisionConstants.aprilTagLayout.getTags();
+                            if (tags.isEmpty()) {
+                                drive.stop();
+                                return;
+                            }
+
+                            double minDist = Double.POSITIVE_INFINITY;
+                            Translation2d nearest = null;
+                            for (var tag : tags) {
+                                var tagPose = tag.pose.toPose2d();
+                                double dist = tagPose.getTranslation().getDistance(pose.getTranslation());
+                                if (dist < minDist) {
+                                    minDist = dist;
+                                    nearest = tagPose.getTranslation();
+                                }
+                            }
+
+                            if (nearest == null) {
+                                drive.stop();
+                                return;
+                            }
+
+                            // If vision sees a target, prioritize pointing at it directly (tx ~ yaw error)
+                            if (Math.abs(visionYaw.getRadians()) < 1e-3) {
+                                // Try second camera if first didn't see anything meaningful
+                                Rotation2d yaw1 = vision.getTargetX(1);
+                                if (Math.abs(yaw1.getRadians()) > 1e-3) {
+                                    visionYaw = yaw1;
+                                }
+                            }
+
+                            if (Math.abs(visionYaw.getRadians()) > 1e-3) {
+                                // Setpoint = current + error so the controller acts in the correct direction
+                                desiredHeading = pose.getRotation().plus(visionYaw);
+                            } else {
+                                // Desired heading: from robot to nearest tag
+                                desiredHeading =
+                                        new Rotation2d(nearest.getX() - pose.getX(), nearest.getY() - pose.getY());
+                            }
+
+                            // PID calculate angular velocity (rad/s)
+                            double omega = angleController.calculate(
+                                    pose.getRotation().getRadians(), desiredHeading.getRadians());
+
+                            // Apply a small stop band and clamp to avoid aggressive oscillations
+                            double errorRad =
+                                    desiredHeading.minus(pose.getRotation()).getRadians();
+                            if (Math.abs(errorRad) < stopErrorRad) {
+                                omega = 0.0;
+                            }
+                            omega = MathUtil.clamp(omega, -maxOmega, maxOmega);
+
+                            // Send pure rotation command
+                            drive.runVelocity(new ChassisSpeeds(0.0, 0.0, omega));
+                        },
+                        drive)
+                .beforeStarting(() -> angleController.reset(drive.getRotation().getRadians()))
+                .until(() -> angleController.atGoal())
+                .finallyDo(() -> drive.stop());
     }
 }
