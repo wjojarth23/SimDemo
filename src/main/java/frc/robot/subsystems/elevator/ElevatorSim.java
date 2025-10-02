@@ -1,5 +1,6 @@
 package frc.robot.subsystems.elevator;
 
+import edu.wpi.first.math.trajectory.TrapezoidProfile;
 import edu.wpi.first.wpilibj.smartdashboard.Mechanism2d;
 import edu.wpi.first.wpilibj.smartdashboard.MechanismLigament2d;
 import edu.wpi.first.wpilibj.smartdashboard.MechanismRoot2d;
@@ -13,9 +14,12 @@ import edu.wpi.first.wpilibj2.command.SubsystemBase;
  * <p>Geometry (all lengths in meters): - V1 (Base Vertical): fixed, length 1.0, starts at robot base (y = 0) and
  * extends to y = 1.0 - V2: length 1.0, its bottom "node" slides along V1 from y = 0..1, so V2 top is at y = v2Bottom +
  * 1.0 (max 2.0) - C (Carriage): length 0.25, its bottom slides along V2 from y = v2Bottom..v2Bottom + 1.0 Desired
- * height X is the absolute height (from robot base) of the TOP of C. Cascading behavior (instant teleport): - If X <=
- * 1.25, only C moves along V2 while V2 stays at the bottom of V1. - If X > 1.25, C is pinned at the top of V2 and V2
- * moves up V1: v2Bottom = X - 1.25.
+ * height X is the absolute height (from robot base) of the TOP of C.
+ *
+ * <p>Physics note for this sim: - We approximate CTRE Motion Magic with a trapezoidal profile (cruise V / accel A) and
+ * a PD follower. - "Gravity" is modeled as a constant downward acceleration term that depends on which stages are
+ * moving: first stage only (carriage, ~10 lb) vs both stages (carriage + V1, ~20 lb) once the elevator top exceeds 1.25
+ * m. - Rendering uses the simulated (PD-tracked) height, not the command, so it no longer teleports.
  */
 public class ElevatorSim extends SubsystemBase {
     public static final double V1_LENGTH_M = 1.0;
@@ -46,7 +50,33 @@ public class ElevatorSim extends SubsystemBase {
     // Fixed X position for all roots so we can update Y without querying X
     private final double rootX = 0.2;
 
+    // Commanded target (top-of-carriage height)
     private double desiredTopMeters = 0.0;
+
+    // Simulated state (what the PD/MotionMagic is "achieving")
+    private double simTopMeters = 0.0;
+    private double simVelMps = 0.0;
+
+    // MotionMagic-like profile
+    private static final double kCruiseVelMps = 1.0; // cruise velocity (tune as desired)
+    private static final double kMaxAccelMps2 = 2.5; // max accel (tune as desired)
+    private final TrapezoidProfile.Constraints constraints =
+            new TrapezoidProfile.Constraints(kCruiseVelMps, kMaxAccelMps2);
+    private TrapezoidProfile.State profileSetpoint = new TrapezoidProfile.State(0.0, 0.0);
+
+    // PD follower to track profile (units: output is acceleration in m/s^2)
+    private static final double kP_pos = 18.0; // m -> m/s^2
+    private static final double kD_vel = 6.0; // (m/s) -> m/s^2
+
+    // Simple gravity model: downward acceleration term. We don't model mass directly; we bias acceleration.
+    // Use a larger value when both stages are moving (heavier ~20 lb effective), lighter when only carriage (~10 lb).
+    private static final double kG_light_mps2 = 1.2; // when X <= 1.25 m
+    private static final double kG_heavy_mps2 = 2.4; // when X > 1.25 m
+
+    // Output limits to keep things sane
+    private static final double kMaxUpAccelMps2 = 6.0;
+    private static final double kMaxDownAccelMps2 = -6.0;
+    private static final double kMaxVelMps = 2.0;
 
     public ElevatorSim() {
         // Width x Height of drawing space (meters-as-units for clarity). Give some margin above 2.25.
@@ -75,10 +105,12 @@ public class ElevatorSim extends SubsystemBase {
         SmartDashboard.putData("ElevatorMech2d", mechanism);
     }
 
-    /** Instantly sets the elevator top-of-carriage height in meters (teleport style). */
+    /**
+     * Set the desired elevator top-of-carriage height (meters). This no longer teleports; it updates the MotionMagic
+     * goal.
+     */
     public void setDesiredTopMeters(double meters) {
         desiredTopMeters = clamp(meters, MIN_TOP_M, MAX_TOP_M);
-        updateGeometry();
     }
 
     public double getDesiredTopMeters() {
@@ -87,13 +119,44 @@ public class ElevatorSim extends SubsystemBase {
 
     @Override
     public void periodic() {
-        // Nothing time-based; still ensure visualization reflects latest command
-        updateGeometry();
+        // Run MotionMagic-like profile + PD follower with gravity bias
+        final double dt = 0.02; // nominal loop time
+
+        // Update profile towards goal and compute profile feedforward acceleration
+        TrapezoidProfile profile = new TrapezoidProfile(constraints);
+        TrapezoidProfile.State goal = new TrapezoidProfile.State(desiredTopMeters, 0.0);
+        double prevProfileVel = profileSetpoint.velocity;
+        TrapezoidProfile.State nextProfile = profile.calculate(dt, profileSetpoint, goal);
+        double ffAccel = clamp((nextProfile.velocity - prevProfileVel) / dt, -kMaxAccelMps2, kMaxAccelMps2);
+        profileSetpoint = nextProfile;
+
+        // Gravity bias depends on which stages are engaged (threshold at 1.25 m)
+        final double heavyThreshold = V1_LENGTH_M + C_LENGTH_M; // 1.25 m
+        final boolean heavy = simTopMeters > heavyThreshold;
+        final double gBias = heavy ? kG_heavy_mps2 : kG_light_mps2;
+
+        // PD to track setpoint, with feedforward acceleration from profile, minus gravity
+        double posErr = profileSetpoint.position - simTopMeters;
+        double velErr = profileSetpoint.velocity - simVelMps;
+        double accelCmd = (kP_pos * posErr) + (kD_vel * velErr) + /*feedforward*/ 0.9 * ffAccel - gBias;
+
+        // Saturate acceleration
+        accelCmd = clamp(accelCmd, kMaxDownAccelMps2, kMaxUpAccelMps2);
+
+        // Integrate
+        simVelMps = clamp(simVelMps + accelCmd * dt, -kMaxVelMps, kMaxVelMps);
+        simTopMeters = clamp(simTopMeters + simVelMps * dt, MIN_TOP_M, MAX_TOP_M);
+
+        // If we hit limits, zero velocity to avoid integrating into the wall
+        if (simTopMeters <= MIN_TOP_M + 1e-6 && simVelMps < 0) simVelMps = 0;
+        if (simTopMeters >= MAX_TOP_M - 1e-6 && simVelMps > 0) simVelMps = 0;
+
+        // Update visualization using simulated top-of-carriage height
+        updateGeometry(simTopMeters);
     }
 
-    private void updateGeometry() {
-        // Cascading logic
-        final double X = desiredTopMeters;
+    private void updateGeometry(double X) {
+        // Cascading logic computed from current simulated top-of-carriage height X
 
         double v2BottomY; // absolute Y of V2 bottom
         double cBottomY; // absolute Y of C bottom
@@ -115,7 +178,11 @@ public class ElevatorSim extends SubsystemBase {
         cRoot.setPosition(rootX, cBottomY);
 
         // (Optional) publish helpful numbers
-        SmartDashboard.putNumber("Elevator/DesiredTopMeters", X);
+        SmartDashboard.putNumber("Elevator/DesiredTopMeters", desiredTopMeters);
+        SmartDashboard.putNumber("Elevator/SimTopMeters", simTopMeters);
+        SmartDashboard.putNumber("Elevator/ProfilePosition", profileSetpoint.position);
+        SmartDashboard.putNumber("Elevator/ProfileVelocity", profileSetpoint.velocity);
+        SmartDashboard.putNumber("Elevator/IsHeavyStage", (simTopMeters > (V1_LENGTH_M + C_LENGTH_M)) ? 1.0 : 0.0);
         SmartDashboard.putNumber("Elevator/V2BottomY", v2BottomY);
         SmartDashboard.putNumber("Elevator/CBottomY", cBottomY);
     }

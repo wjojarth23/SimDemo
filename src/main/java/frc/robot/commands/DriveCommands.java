@@ -275,8 +275,8 @@ public class DriveCommands {
     }
 
     /**
-     * Auto-align to the nearest AprilTag such that the robot's bumpers are parallel to the tag face and the robot
-     * ends 0.2 meters to the tag's right side with a fixed forward standoff. Uses profiled PIDs for translation and
+     * Auto-align to the nearest AprilTag such that the robot's bumpers are parallel to the tag face and the robot ends
+     * 0.2 meters to the tag's right side with a fixed forward standoff. Uses profiled PIDs for translation and
      * rotation. Works on both real and sim since tag layout is available in both.
      */
     public static Command autoAlignToNearestTag(Drive drive, Vision vision) {
@@ -355,7 +355,8 @@ public class DriveCommands {
                             Translation2d tagTranslation = nearestTagPose.getTranslation();
                             Translation2d standoff = new Translation2d(approachDistance, 0.0).rotateBy(tagYaw);
                             Translation2d rightOffset = new Translation2d(0.0, 0.2).rotateBy(tagYaw);
-                            Translation2d targetPoint = tagTranslation.plus(standoff).plus(rightOffset);
+                            Translation2d targetPoint =
+                                    tagTranslation.plus(standoff).plus(rightOffset);
 
                             // Field-relative velocity commands from profiled PIDs
                             double vxCmd = xController.calculate(pose.getX(), targetPoint.getX());
@@ -405,8 +406,8 @@ public class DriveCommands {
 
                     Rotation2d tagYaw2 = nearestTagPose2.getRotation();
                     Translation2d tagTranslation2 = nearestTagPose2.getTranslation();
-                    Translation2d standoff2 = new Translation2d(ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE, 0.0)
-                            .rotateBy(tagYaw2);
+                    Translation2d standoff2 =
+                            new Translation2d(ROBOT_CENTER_TO_FRONT + AUTO_ALIGN_CLEARANCE, 0.0).rotateBy(tagYaw2);
                     Translation2d rightOffset2 = new Translation2d(0.0, 0.2).rotateBy(tagYaw2);
                     Translation2d target2 = tagTranslation2.plus(standoff2).plus(rightOffset2);
                     double posErr = target2.getDistance(p.getTranslation());

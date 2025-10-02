@@ -31,9 +31,9 @@ public class VisionConstants {
     // PhotonVision and our sim/visualization (Mechanism2d) to draw the cameras. Z is height in meters.
     // Place cameras slightly above the bumpers (bellypan level) with a 15° upward tilt.
     public static Transform3d robotToCamera0 =
-        new Transform3d(0.20, 0.00, 0.10, new Rotation3d(0.0, Math.toRadians(15.0), 0.0));
+            new Transform3d(0.20, 0.00, 0.10, new Rotation3d(0.0, Math.toRadians(15.0), 0.0));
     public static Transform3d robotToCamera1 =
-        new Transform3d(-0.20, 0.00, 0.10, new Rotation3d(0.0, Math.toRadians(15.0), Math.PI));
+            new Transform3d(-0.20, 0.00, 0.10, new Rotation3d(0.0, Math.toRadians(15.0), Math.PI));
 
     // Basic filtering thresholds
     public static double maxAmbiguity = 0.3;
