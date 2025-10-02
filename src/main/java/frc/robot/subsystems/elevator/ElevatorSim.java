@@ -117,6 +117,11 @@ public class ElevatorSim extends SubsystemBase {
         return desiredTopMeters;
     }
 
+    /** Returns the current simulated top-of-carriage height (meters). */
+    public double getSimTopMeters() {
+        return simTopMeters;
+    }
+
     @Override
     public void periodic() {
         // Run MotionMagic-like profile + PD follower with gravity bias

@@ -332,10 +332,11 @@ public class DriveCommands {
                                 return;
                             }
 
-                            // Desired heading: make bumpers parallel to the tag (drive along the tag plane)
-                            // Choose to align robot forward with the tag's +Y ("to the right") direction
+                            // Desired heading: FACE the tag so the front bumper points toward the tag
+                            // We compute our standoff along the tag's +X (normal) direction, so to face the tag
+                            // our robot forward should point opposite that (+X), i.e. tagYaw + 180 degrees.
                             Rotation2d tagYaw = nearestTagPose.getRotation();
-                            Rotation2d desiredHeading = tagYaw.plus(Rotation2d.fromDegrees(90.0));
+                            Rotation2d desiredHeading = tagYaw.plus(Rotation2d.fromDegrees(0));
 
                             // PID calculate angular velocity (rad/s)
                             double omega = angleController.calculate(

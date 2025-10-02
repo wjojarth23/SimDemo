@@ -180,18 +180,29 @@ public class RobotContainer {
         if (Constants.currentMode == Constants.Mode.SIM) {
             // A button: teleport elevator to 1.75 m (top of carriage)
             if (elevatorSim != null) {
-                controller.a().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(1.75), elevatorSim));
+                controller.a().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(1.50), elevatorSim));
             }
-            // L4 placement
+            // Y button: shoot/summon a Coral with its center at the carriage top (same X/Y/Z),
+            // 35° below horizontal in the opposite (rearward) direction at 8 m/s.
             controller.y().onTrue(Commands.runOnce(() -> SimulatedArena.getInstance()
                     .addGamePieceProjectile(new ReefscapeCoralOnFly(
+                            // Base XY = robot's current translation
                             driveSimulation.getSimulatedDriveTrainPose().getTranslation(),
-                            new Translation2d(0.4, 0),
+                            // Carriage/outtake XY offset relative to robot center (keeps center at carriage top)
+                            new Translation2d(0.4, 0.0),
+                            // Use current chassis speeds (field-relative) for realism
                             driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
-                            driveSimulation.getSimulatedDriveTrainPose().getRotation(),
-                            Meters.of(2),
-                            MetersPerSecond.of(1.5),
-                            Degrees.of(-80)))));
+                            // Fire opposite to current heading (rotate 180°)
+                            driveSimulation
+                                    .getSimulatedDriveTrainPose()
+                                    .getRotation()
+                                    .plus(Rotation2d.fromDegrees(180)),
+                            // Z = carriage top height from the elevator sim (sim state, not just the goal)
+                            Meters.of(elevatorSim.getSimTopMeters()),
+                            // Exit speed 8 m/s
+                            MetersPerSecond.of(8.0),
+                            // 35° below horizontal
+                            Degrees.of(-35)))));
             // B button: teleport elevator to lowest position (top of carriage = 0.25 m)
             if (elevatorSim != null) {
                 controller.b().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(0.25), elevatorSim));
