@@ -34,6 +34,7 @@ import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
 import frc.robot.commands.DriveCommands;
 import frc.robot.generated.TunerConstants;
 import frc.robot.subsystems.drive.*;
+import frc.robot.subsystems.elevator.ElevatorSim;
 import frc.robot.subsystems.vision.*;
 import org.ironmaple.simulation.SimulatedArena;
 import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
@@ -50,6 +51,7 @@ public class RobotContainer {
     // Subsystems
     private final Drive drive;
     private final Vision vision;
+    private ElevatorSim elevatorSim = null;
 
     private SwerveDriveSimulation driveSimulation = null;
     // Publishes simulated 2D pose (Pose2d) to NetworkTables during SIM
@@ -109,6 +111,9 @@ public class RobotContainer {
                                 camera0Name, robotToCamera0, driveSimulation::getSimulatedDriveTrainPose),
                         new VisionIOPhotonVisionSim(
                                 camera1Name, robotToCamera1, driveSimulation::getSimulatedDriveTrainPose));
+
+                // Elevator (pure visualization sim)
+                elevatorSim = new ElevatorSim();
 
                 break;
 
@@ -173,6 +178,10 @@ public class RobotContainer {
         // Example Coral Placement Code
         // TODO: delete these code for your own project
         if (Constants.currentMode == Constants.Mode.SIM) {
+            // A button: teleport elevator to 1.75 m (top of carriage)
+            if (elevatorSim != null) {
+                controller.a().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(1.75), elevatorSim));
+            }
             // L4 placement
             controller.y().onTrue(Commands.runOnce(() -> SimulatedArena.getInstance()
                     .addGamePieceProjectile(new ReefscapeCoralOnFly(
@@ -183,16 +192,10 @@ public class RobotContainer {
                             Meters.of(2),
                             MetersPerSecond.of(1.5),
                             Degrees.of(-80)))));
-            // L3 placement
-            controller.b().onTrue(Commands.runOnce(() -> SimulatedArena.getInstance()
-                    .addGamePieceProjectile(new ReefscapeCoralOnFly(
-                            driveSimulation.getSimulatedDriveTrainPose().getTranslation(),
-                            new Translation2d(0.4, 0),
-                            driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
-                            driveSimulation.getSimulatedDriveTrainPose().getRotation(),
-                            Meters.of(1.35),
-                            MetersPerSecond.of(1.5),
-                            Degrees.of(-60)))));
+            // B button: teleport elevator to lowest position (top of carriage = 0.25 m)
+            if (elevatorSim != null) {
+                controller.b().onTrue(Commands.runOnce(() -> elevatorSim.setDesiredTopMeters(0.25), elevatorSim));
+            }
         }
     }
 
