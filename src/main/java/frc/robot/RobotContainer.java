@@ -32,7 +32,6 @@ import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
-import java.util.Set;
 import frc.robot.commands.DriveCommands;
 import frc.robot.generated.TunerConstants;
 import frc.robot.subsystems.drive.*;
@@ -56,7 +55,8 @@ public class RobotContainer {
     private ElevatorSim elevatorSim = null;
     // Lead time (seconds BEFORE path end) conceptually desired for elevator to finish; since we can't know
     // path duration here, we implement a simple fixed delay from the start of the path before commanding the lift.
-    // Tune this so the elevator reaches L3 right as the path finishes. Increase to start later if it still arrives early.
+    // Tune this so the elevator reaches L3 right as the path finishes. Increase to start later if it still arrives
+    // early.
     private static final double AUTO_L3_DELAY_SEC = 0.75; // initial guess, tune per path length
     // Elevator control (SIM): discrete setpoints and current index for POV stepping
     // L1, L2, L3, L4 (meters)
@@ -150,17 +150,19 @@ public class RobotContainer {
                 break;
         }
 
-    // Register PathPlanner named commands before building chooser
-    // Updated Place (no pre-raise; just spawn coral at current height then lower)
-    NamedCommands.registerCommand("Place", buildPlaceCommand());
-    // Discrete elevator level commands L1-L4
-    NamedCommands.registerCommand("L1", buildLevelCommand(0));
-    NamedCommands.registerCommand("L2", buildLevelCommand(1));
-    NamedCommands.registerCommand("L3", buildLevelCommand(2));
-    NamedCommands.registerCommand("L4", buildLevelCommand(3));
-    // Alignment helper commands (same behavior as bumpers)
-    NamedCommands.registerCommand("Left_Align", DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, -0.18));
-    NamedCommands.registerCommand("Right_Align", DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, 0.18));
+        // Register PathPlanner named commands before building chooser
+        // Updated Place (no pre-raise; just spawn coral at current height then lower)
+        NamedCommands.registerCommand("Place", buildPlaceCommand());
+        // Discrete elevator level commands L1-L4
+        NamedCommands.registerCommand("L1", buildLevelCommand(0));
+        NamedCommands.registerCommand("L2", buildLevelCommand(1));
+        NamedCommands.registerCommand("L3", buildLevelCommand(2));
+        NamedCommands.registerCommand("L4", buildLevelCommand(3));
+        // Alignment helper commands (same behavior as bumpers)
+        NamedCommands.registerCommand(
+                "Left_Align", DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, -0.18));
+        NamedCommands.registerCommand(
+                "Right_Align", DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, 0.18));
 
         // Set up auto routines
         // Default to the "4 Piece Auto" when entering autonomous
@@ -191,14 +193,15 @@ public class RobotContainer {
                     if (!hasCoral) return;
                     try {
                         Pose2d pose = driveSimulation.getSimulatedDriveTrainPose();
-            SimulatedArena.getInstance().addGamePieceProjectile(new ReefscapeCoralOnFly(
-                pose.getTranslation(),
-                new Translation2d(0.4, 0.0), // front offset (was mirrored negative)
-                                driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
-                                pose.getRotation(),
-                                Meters.of(elevatorSim != null ? elevatorSim.getSimTopMeters() : 1.0),
-                                MetersPerSecond.of(8.0), // same speed as manual Y button
-                                Degrees.of(-35)));
+                        SimulatedArena.getInstance()
+                                .addGamePieceProjectile(new ReefscapeCoralOnFly(
+                                        pose.getTranslation(),
+                                        new Translation2d(0.4, 0.0), // front offset (was mirrored negative)
+                                        driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
+                                        pose.getRotation(),
+                                        Meters.of(elevatorSim != null ? elevatorSim.getSimTopMeters() : 1.0),
+                                        MetersPerSecond.of(8.0), // same speed as manual Y button
+                                        Degrees.of(-35)));
                         hasCoral = false;
                         Logger.recordOutput("Gameplay/HasCoral", hasCoral);
                     } catch (Exception e) {
@@ -217,33 +220,38 @@ public class RobotContainer {
     }
 
     /**
-     * Generic builder for elevator level commands (L1-L4). Index maps to elevatorSetpointsMeters order: 0=L1,1=L2,2=L3,3=L4.
+     * Generic builder for elevator level commands (L1-L4). Index maps to elevatorSetpointsMeters order:
+     * 0=L1,1=L2,2=L3,3=L4.
      */
     private Command buildLevelCommand(int levelIndex) {
-        // Make the level command set the desired position and then stay active until interrupted.
-        // This ensures that when used in a ParallelDeadlineGroup with a path as the deadline,
-        // the level command will finish (be interrupted) at the same time the path finishes.
-        return Commands.sequence(
-                // Delay in autonomous mode so lift starts later in the path instead of immediately.
-                Commands.defer(() -> {
-                    // Only apply the delay for autonomous; in teleop we want immediate response.
-                    if (edu.wpi.first.wpilibj.DriverStation.isAutonomous()) {
-                        return Commands.waitSeconds(AUTO_L3_DELAY_SEC);
-                    } else {
-                        return Commands.none();
-                    }
-                }, Set.of()),
-                // Set the desired elevator position once
-                Commands.runOnce(() -> {
+        // Teleop problem: previous version never ended (final run() {}), so button was effectively "single use"
+        // because a long-running instance lingered. For teleop we just want an instantaneous setpoint command.
+        // For autonomous we still want: optional delay -> setpoint -> persist (so it can run alongside a path
+        // and be interrupted by the path's deadline group). We select behavior at build time based on current DS mode.
+
+        int clampedIndex = Math.max(0, Math.min(levelIndex, elevatorSetpointsMeters.length - 1));
+
+        Command setpointInstant = Commands.runOnce(() -> {
                     if (elevatorSim != null) {
-                        int idx = Math.max(0, Math.min(levelIndex, elevatorSetpointsMeters.length - 1));
-                        elevatorSim.setDesiredTopMeters(elevatorSetpointsMeters[idx]);
-                        elevatorSetpointIndex = idx; // keep POV stepping coherent
+                        elevatorSim.setDesiredTopMeters(elevatorSetpointsMeters[clampedIndex]);
+                        elevatorSetpointIndex = clampedIndex;
+                        Logger.recordOutput("Elevator/CommandedLevel", clampedIndex + 1);
                     }
-                }),
-                // Remain active until the group interrupts us (i.e., the path deadline finishes)
-                Commands.run(() -> {})
-        ).withName("L" + (levelIndex + 1));
+                })
+                .withName("SetElevatorL" + (clampedIndex + 1));
+
+        // If we're in autonomous when this is constructed, retain old persistent behavior with delay.
+        if (edu.wpi.first.wpilibj.DriverStation.isAutonomous()) {
+            return Commands.sequence(
+                            Commands.waitSeconds(AUTO_L3_DELAY_SEC),
+                            setpointInstant,
+                            // Hold forever (until interrupted by deadline) using an endless wait.
+                            Commands.waitUntil(() -> false))
+                    .withName("L" + (clampedIndex + 1));
+        }
+
+        // Otherwise (teleop / test / sim disabled) just return the instant command so each button press can re-fire.
+        return setpointInstant;
     }
 
     /**
@@ -256,14 +264,14 @@ public class RobotContainer {
         drive.setDefaultCommand(DriveCommands.joystickDrive(
                 drive, () -> -controller.getLeftY(), () -> -controller.getLeftX(), () -> -controller.getRightX()));
 
-    // Button mappings: Y/X/B/A -> elevator levels 4/3/2/1 (only these actions on these buttons)
-    controller.y().onTrue(buildLevelCommand(3)); // L4
-    controller.x().onTrue(buildLevelCommand(2)); // L3
-    controller.b().onTrue(buildLevelCommand(1)); // L2
-    controller.a().onTrue(buildLevelCommand(0)); // L1
+        // Button mappings: Y/X/B/A -> elevator levels 4/3/2/1 (only these actions on these buttons)
+        controller.y().onTrue(buildLevelCommand(3)); // L4
+        controller.x().onTrue(buildLevelCommand(2)); // L3
+        controller.b().onTrue(buildLevelCommand(1)); // L2
+        controller.a().onTrue(buildLevelCommand(0)); // L1
 
-    // Left trigger to Place (spawn/eject) — nothing else should be bound to XYAB
-    controller.leftTrigger().onTrue(buildPlaceCommand());
+        // Left trigger to Place (spawn/eject) — nothing else should be bound to XYAB
+        controller.rightTrigger().onTrue(buildPlaceCommand());
 
         // Auto-align to nearest AprilTag while holding right trigger/bumper style: keep existing right bumper binding
         controller.rightBumper().whileTrue(DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, 0.18));

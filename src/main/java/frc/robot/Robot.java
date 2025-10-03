@@ -14,6 +14,8 @@
 package frc.robot;
 
 import edu.wpi.first.wpilibj.Threads;
+import edu.wpi.first.wpilibj.Timer;
+import edu.wpi.first.wpilibj.simulation.DriverStationSim;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.CommandScheduler;
 import org.littletonrobotics.junction.LogFileUtil;
@@ -31,6 +33,11 @@ import org.littletonrobotics.junction.wpilog.WPILOGWriter;
 public class Robot extends LoggedRobot {
     private Command autonomousCommand;
     private RobotContainer robotContainer;
+    // Track autonomous start time to allow an automatic (simulation-only) transition
+    // to teleop-like behavior after 15 seconds. The FRC Driver Station controls
+    // actual mode changes on a real robot; this is purely a convenience for SIM.
+    private double autoStartTimestamp = 0.0;
+    private boolean simTeleopAutoSwitched = false;
 
     public Robot() {
         // Record metadata
@@ -117,11 +124,37 @@ public class Robot extends LoggedRobot {
         if (autonomousCommand != null) {
             autonomousCommand.schedule();
         }
+
+        // Mark autonomous start time
+        autoStartTimestamp = Timer.getFPGATimestamp();
+        simTeleopAutoSwitched = false;
     }
 
-    /** This function is called periodically during autonomous. */
+    /**
+     * This function is called periodically during autonomous. In simulation only, it will
+     * automatically transition to teleop after 15 seconds to mimic the field timing without
+     * requiring manual re-enable.
+     */
     @Override
-    public void autonomousPeriodic() {}
+    public void autonomousPeriodic() {
+        if (Constants.currentMode == Constants.Mode.SIM && !simTeleopAutoSwitched) {
+            double elapsed = Timer.getFPGATimestamp() - autoStartTimestamp;
+            if (elapsed >= 15.0) {
+                // Cancel any still running auto command
+                if (autonomousCommand != null) {
+                    autonomousCommand.cancel();
+                }
+                // Force Driver Station (sim) into teleop enabled so WPILib will call teleopInit/teleopPeriodic.
+                // (On real hardware this is impossible—field/DS controls the mode.)
+                DriverStationSim.setAutonomous(false);
+                DriverStationSim.setEnabled(true);
+                DriverStationSim.notifyNewData();
+                // Call teleopInit immediately so we don't wait a frame for DS state propagation.
+                teleopInit();
+                simTeleopAutoSwitched = true;
+            }
+        }
+    }
 
     /** This function is called once when teleop is enabled. */
     @Override

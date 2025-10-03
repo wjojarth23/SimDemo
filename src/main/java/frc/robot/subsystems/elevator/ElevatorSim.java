@@ -78,7 +78,7 @@ public class ElevatorSim extends SubsystemBase {
 
     // Output limits to keep things sane
     // Raise saturation limits proportionally so the higher profile numbers aren't immediately clipped.
-    private static final double kMaxUpAccelMps2 = 24.0;   // 6.0 * 4
+    private static final double kMaxUpAccelMps2 = 24.0; // 6.0 * 4
     private static final double kMaxDownAccelMps2 = -24.0; // -6.0 * 4
     private static final double kMaxVelMps = 9.6; // 2.4 * 4 (still > cruise as a margin)
 
@@ -105,9 +105,9 @@ public class ElevatorSim extends SubsystemBase {
         c.setLineWeight(BASE_LINE_WEIGHT * 2.0); // twice as thick as others
         c.setColor(new Color8Bit(0, 0, 255)); // blue
 
-    // Publish Mechanism2d to NetworkTables via SmartDashboard
+        // Publish Mechanism2d to NetworkTables via SmartDashboard
         SmartDashboard.putData("ElevatorMech2d", mechanism);
-    SmartDashboard.putString("Elevator/Orientation", "Mirrored: Front");
+        SmartDashboard.putString("Elevator/Orientation", "Mirrored: Front");
     }
 
     /**
