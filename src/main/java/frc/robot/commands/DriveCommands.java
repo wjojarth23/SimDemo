@@ -387,12 +387,33 @@ public class DriveCommands {
                         },
                         drive)
                 .beforeStarting(() -> {
+                    // Reset controllers
                     angleController.reset(drive.getRotation().getRadians());
                     Pose2d p = drive.getPose();
                     xController.reset(p.getX());
                     yController.reset(p.getY());
-                    vxLimiter.reset(0.0);
-                    vyLimiter.reset(0.0);
+
+                    // Initialize slew limiters to current field-relative linear velocity so
+                    // auto-align will ramp from driver's velocity down to the AUTO_ALIGN_MAX_LIN_VEL
+                    // and then to zero. We transform the measured chassis speeds (robot frame)
+                    // to field-relative using the current robot rotation.
+                    var measured = drive.getMeasuredChassisSpeeds(); // robot-frame speeds
+                    // Convert to field-relative by rotating the velocity vector by robot heading
+                    double cos = Math.cos(drive.getRotation().getRadians());
+                    double sin = Math.sin(drive.getRotation().getRadians());
+                    double vxField = measured.vxMetersPerSecond * cos - measured.vyMetersPerSecond * sin;
+                    double vyField = measured.vxMetersPerSecond * sin + measured.vyMetersPerSecond * cos;
+
+                    // Clamp initial velocities to AUTO_ALIGN_MAX_LIN_VEL so limiters start within bounds
+                    double mag = Math.hypot(vxField, vyField);
+                    if (mag > AUTO_ALIGN_MAX_LIN_VEL && mag > 1e-6) {
+                        double scale = AUTO_ALIGN_MAX_LIN_VEL / mag;
+                        vxField *= scale;
+                        vyField *= scale;
+                    }
+
+                    vxLimiter.reset(vxField);
+                    vyLimiter.reset(vyField);
                 })
                 .until(() -> {
                     // End when at angle goal and within ~3 cm of the target point

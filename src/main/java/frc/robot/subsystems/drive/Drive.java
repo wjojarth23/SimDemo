@@ -310,6 +310,11 @@ public class Drive extends SubsystemBase implements Vision.VisionConsumer {
         return kinematics.toChassisSpeeds(getModuleStates());
     }
 
+    /** Public accessor for measured chassis speeds (robot frame). */
+    public ChassisSpeeds getMeasuredChassisSpeeds() {
+        return getChassisSpeeds();
+    }
+
     /** Returns the position of each module in radians. */
     public double[] getWheelRadiusCharacterizationPositions() {
         double[] values = new double[4];
