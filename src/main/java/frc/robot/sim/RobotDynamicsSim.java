@@ -4,6 +4,7 @@ import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import frc.robot.subsystems.elevator.ElevatorSim;
 import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
 import org.littletonrobotics.junction.Logger;
 
@@ -21,15 +22,18 @@ public class RobotDynamicsSim {
     private final double halfLength; // +X forward
     private final double halfWidth; // +Y left
 
-    // Mass breakdown (rough guesses, kg)
-    private final double baseMassKg; // chassis + everything that does not move vertically
-    private final double
-            elevatorMovingMassKg; // portion that translates up (carriage + stages) – contributes to CG raise
+    // Mass breakdown (kg)
+    private final double drivebaseMassKg; // drivetrain + electronics, static relative to frame
+    private final double baseVerticalsMassKg; // stationary elevator uprights (do not translate)
+    private final double stageMassKg; // first moving stage (extends after threshold)
+    private final double carriageMassKg; // carriage (always the portion that moves first)
 
-    // Elevator parameters
+    // Pre-compute totals
+    private final double totalMassKg;
+
+    // Elevator limits (top-of-carriage min/max) used for normalization only
     private final double elevatorMinTopMeters;
     private final double elevatorMaxTopMeters;
-    private final double elevatorBaseHeightMeters; // height of elevator carriage bottom when top = min top (for CG)
 
     // Sway model (simple damped spring lateral deflection at elevator top). We simulate one DOF each for X (forward)
     // and Y (lateral) using the same constants.
@@ -47,12 +51,21 @@ public class RobotDynamicsSim {
     private double lastVy = 0.0;
     private boolean first = true;
 
+    // Low‑pass filtered accelerations for calmer pitch/roll (do not affect sway per user request)
+    // Simple small-angle compliant model (no visibility threshold, no exponent):
+    private double filtAx = 0.0; // filtered forward accel (m/s^2)
+    private double filtAy = 0.0; // filtered left accel (m/s^2)
+    private static final double accelFilterAlpha = 0.18; // light smoothing, retain responsiveness
+    private static final double MAX_PITCH_ROLL_DEG = 8.0; // hard aesthetic cap (~8 deg)
+    private static final double BASE_COMPLIANCE = 0.16; // fraction of static tipping ratio converted to angle
+    private static final double EXTRA_COMPLIANCE_WHEN_RAISED = 0.06; // added when elevator fully up
+
     // Outputs
     private double estPitchRad = 0.0; // + pitch means front up
     private double estRollRad = 0.0; // + roll means left side up
-    private double cgHeightMeters = 0.0;
-    private double cgXOffset = 0.0; // horizontal projection of CG relative to robot origin (m)
-    private double cgYOffset = 0.0;
+    private double cgHeightMeters = 0.0; // vertical height of overall CG
+    private double cgXOffset = 0.0; // horizontal projection of CG relative to robot origin (m, +X fwd)
+    private double cgYOffset = 0.0; // +Y left
     private double tippingMargin = 1.0; // 1 = centered, 0 = at edge, <0 beyond
     private boolean tippingRisk = false;
     private boolean tipped = false;
@@ -64,18 +77,21 @@ public class RobotDynamicsSim {
     public RobotDynamicsSim(
             double halfLength,
             double halfWidth,
-            double baseMassKg,
-            double elevatorMovingMassKg,
+            double drivebaseMassKg,
+            double baseVerticalsMassKg,
+            double stageMassKg,
+            double carriageMassKg,
             double elevatorMinTopMeters,
-            double elevatorMaxTopMeters,
-            double elevatorBaseHeightMeters) {
+            double elevatorMaxTopMeters) {
         this.halfLength = halfLength;
         this.halfWidth = halfWidth;
-        this.baseMassKg = baseMassKg;
-        this.elevatorMovingMassKg = elevatorMovingMassKg;
+        this.drivebaseMassKg = drivebaseMassKg;
+        this.baseVerticalsMassKg = baseVerticalsMassKg;
+        this.stageMassKg = stageMassKg;
+        this.carriageMassKg = carriageMassKg;
+        this.totalMassKg = drivebaseMassKg + baseVerticalsMassKg + stageMassKg + carriageMassKg;
         this.elevatorMinTopMeters = elevatorMinTopMeters;
         this.elevatorMaxTopMeters = elevatorMaxTopMeters;
-        this.elevatorBaseHeightMeters = elevatorBaseHeightMeters;
     }
 
     /** Call every simulationPeriodic. */
@@ -103,57 +119,78 @@ public class RobotDynamicsSim {
         lastVx = vx_r;
         lastVy = vy_r;
 
-        // Elevator CG fraction (0..1)
-        double elevFrac = 0.0;
-        if (elevatorMaxTopMeters > elevatorMinTopMeters) {
-            elevFrac = (elevatorTopMeters - elevatorMinTopMeters) / (elevatorMaxTopMeters - elevatorMinTopMeters);
-            elevFrac = Math.max(0.0, Math.min(1.0, elevFrac));
+        // --- Precise-ish multi-component CG model ---
+        // We replicate the geometry logic from ElevatorSim to recover stage & carriage positions from top height.
+        double X = clamp(elevatorTopMeters, ElevatorSim.MIN_TOP_M, ElevatorSim.MAX_TOP_M);
+        double v2BottomDist; // moving stage bottom height
+        double cBottomDist; // carriage bottom height
+        if (X <= ElevatorSim.V1_LENGTH_M + ElevatorSim.C_LENGTH_M) {
+            v2BottomDist = 0.0; // stage not yet translating
+            cBottomDist = X - ElevatorSim.C_LENGTH_M;
+            if (cBottomDist < 0.0) cBottomDist = 0.0;
+        } else {
+            v2BottomDist = X - (ElevatorSim.V2_LENGTH_M + ElevatorSim.C_LENGTH_M);
+            if (v2BottomDist < 0.0) v2BottomDist = 0.0;
+            if (v2BottomDist > ElevatorSim.V1_LENGTH_M) v2BottomDist = ElevatorSim.V1_LENGTH_M; // cap
+            cBottomDist = v2BottomDist + ElevatorSim.V2_LENGTH_M; // carriage rides the moving stage
         }
 
-        // Base CG assumed at 0.20 m height (arbitrary) + moving portion distributes uniformly from base to top
-        double baseCgHeight = 0.20; // chassis base cg
-        double elevMovingRange = (elevatorTopMeters - elevatorBaseHeightMeters); // how far moving mass top has risen
-        if (elevMovingRange < 0) elevMovingRange = 0; // guard
-        // approximate moving mass CG height: base height + 50% of distance the top has traveled beyond base height
-        double movingMassCgHeight = elevatorBaseHeightMeters + 0.5 * elevMovingRange;
-        double totalMass = baseMassKg + elevatorMovingMassKg;
-        cgHeightMeters = (baseCgHeight * baseMassKg + movingMassCgHeight * elevatorMovingMassKg) / totalMass;
+        double drivebaseCgH = 0.10; // drivebase CG height
+        double baseVerticalsCgH = 0.5 * ElevatorSim.V1_LENGTH_M; // assume centered
+        double stageCgH = v2BottomDist + 0.5 * ElevatorSim.V2_LENGTH_M; // rises once v2BottomDist > 0
+        double carriageCgH = cBottomDist + 0.5 * ElevatorSim.C_LENGTH_M;
 
-        // Additional effective mass shift when elevator is high: pretend CG moves slightly forward/back on accel due to
-        // flex
-        double flexShiftScale = elevFrac * 0.04; // up to 4 cm shift component
-        cgXOffset += flexShiftScale * (-fieldRel.vxMetersPerSecond); // heuristic small shift opposing velocity
+        cgHeightMeters = (drivebaseCgH * drivebaseMassKg
+                        + baseVerticalsCgH * baseVerticalsMassKg
+                        + stageCgH * stageMassKg
+                        + carriageCgH * carriageMassKg)
+                / totalMassKg;
 
-        // Apparent gravity vector in robot frame (include linear acceleration – accelerating forward feels like tilt
-        // back)
-        // Effective gravity components (robot frame): g_eff = (-ax, -ay, -g)
-        double gEx = -ax_r;
-        double gEy = -ay_r;
-        double gEz = -g;
-        // Pitch (front up positive) comes from forward component vs downward
-        // Base tilt from acceleration
-        estPitchRad = Math.atan2(gEx, -gEz);
-        estRollRad = Math.atan2(-gEy, -gEz);
-        // Amplify perceived tilt as elevator raises (robot less stable) – up to +40%
-        double tiltAmplify = 1.0 + 0.4 * elevFrac;
-        estPitchRad *= tiltAmplify;
-        estRollRad *= tiltAmplify;
+        // Elevator extension fraction (for scaling sway coupling / tilt amplification if desired)
+        double elevFrac = (X - elevatorMinTopMeters) / (elevatorMaxTopMeters - elevatorMinTopMeters);
+        elevFrac = clamp(elevFrac, 0.0, 1.0);
 
-        // Project CG due to tilt + elevator sway: horizontal shift ≈ (cgHeight * tan(angle)) + sway
-        cgXOffset = cgHeightMeters * Math.tan(estPitchRad) + swayX;
-        cgYOffset = cgHeightMeters * Math.tan(estRollRad) + swayY;
+        // --- Simplified compliant static tipping ratio model ---
+        if (first) {
+            filtAx = ax_r;
+            filtAy = ay_r;
+        } else {
+            filtAx += accelFilterAlpha * (ax_r - filtAx);
+            filtAy += accelFilterAlpha * (ay_r - filtAy);
+        }
 
-        // Update sway dynamics driven by lateral accelerations at top (treat inertial accel as external force)
-        // For each axis: y'' + 2ζω y' + ω^2 y = gain * a_axis
+        // Static tipping acceleration thresholds (forward/back & lateral). a_tip = g * halfExtent / h_cg.
+        double aTipForward = (cgHeightMeters > 1e-4) ? g * halfLength / cgHeightMeters : 1e9;
+        double aTipLateral = (cgHeightMeters > 1e-4) ? g * halfWidth / cgHeightMeters : 1e9;
+
+        // Ratios of current accel to tipping accel. Use sign so direction preserved.
+        // Decelerating from forward motion (ax negative) => inertial force forward => front-down pitch (positive angle
+        // front up?)
+        // Define positive pitch as front up, so use ratioPitch = -filtAx / aTipForward.
+        double ratioPitch = clamp(-filtAx / aTipForward, -2.0, 2.0);
+        // Positive roll = left side up. Lateral accel to left (ay positive) causes inertial pseudo force to right ->
+        // right side down -> left up negative? Choose convention: roll = -ay / aTipLateral.
+        double ratioRoll = clamp(-filtAy / aTipLateral, -2.0, 2.0);
+
+        // Compliance scaling (slightly larger when elevator raised to mimic leverage / suspension softening)
+        double compliance = BASE_COMPLIANCE + EXTRA_COMPLIANCE_WHEN_RAISED * elevFrac;
+        double maxAngleRad = Math.toRadians(MAX_PITCH_ROLL_DEG); // same for pitch & roll; aesthetic cap
+
+        estPitchRad = clamp(ratioPitch * compliance, -maxAngleRad, maxAngleRad);
+        estRollRad = clamp(ratioRoll * compliance, -maxAngleRad, maxAngleRad);
+
+        // Horizontal CG shift small-angle approx (no tan, maintain linearity) plus sway contribution
+        cgXOffset = cgHeightMeters * estPitchRad + swayX;
+        cgYOffset = cgHeightMeters * estRollRad + swayY;
+
+        // Update sway dynamics driven by accelerations (treat inertial accel as external force)
         double wn = swayNaturalFreqRadPerSec;
-        double z = swayDampingRatio;
-        // Forward sway uses ax (robot forward accel), lateral sway uses ay
-        double heightScale = 0.35 + 1.65 * elevFrac; // between 0.35 (down) and 2.0 (up)
+        double zeta = swayDampingRatio;
+        double heightScale = 0.35 + 1.65 * elevFrac; // stronger coupling when high
         double targetAccelX = heightScale * swayAccelToDeflectionGain * ax_r;
         double targetAccelY = heightScale * swayAccelToDeflectionGain * ay_r;
-        // Convert second-order to integration form: y'' = targetAccel - 2ζω y' - ω^2 y
-        double swayXAcc = targetAccelX - 2.0 * z * wn * swayXVel - (wn * wn) * swayX;
-        double swayYAcc = targetAccelY - 2.0 * z * wn * swayYVel - (wn * wn) * swayY;
+        double swayXAcc = targetAccelX - 2.0 * zeta * wn * swayXVel - (wn * wn) * swayX;
+        double swayYAcc = targetAccelY - 2.0 * zeta * wn * swayYVel - (wn * wn) * swayY;
         swayXVel += swayXAcc * dt;
         swayYVel += swayYAcc * dt;
         swayX += swayXVel * dt;
@@ -178,6 +215,9 @@ public class RobotDynamicsSim {
         Logger.recordOutput("DynamicsSim/PitchDeg", Math.toDegrees(estPitchRad));
         Logger.recordOutput("DynamicsSim/RollDeg", Math.toDegrees(estRollRad));
         Logger.recordOutput("DynamicsSim/CGHeightM", cgHeightMeters);
+        Logger.recordOutput("DynamicsSim/CGOffsetX", cgXOffset);
+        Logger.recordOutput("DynamicsSim/CGOffsetY", cgYOffset);
+        Logger.recordOutput("DynamicsSim/TotalMassKg", totalMassKg);
         Logger.recordOutput("DynamicsSim/CGOffset", new Translation2d(cgXOffset, cgYOffset));
         Logger.recordOutput("DynamicsSim/SwayX", swayX);
         Logger.recordOutput("DynamicsSim/SwayY", swayY);
@@ -192,6 +232,14 @@ public class RobotDynamicsSim {
 
     public double getSwayY() {
         return swayY;
+    }
+
+    public double getPitchRad() {
+        return estPitchRad;
+    }
+
+    public double getRollRad() {
+        return estRollRad;
     }
 
     private static double clamp(double v, double lo, double hi) {

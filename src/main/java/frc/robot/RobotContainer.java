@@ -20,8 +20,11 @@ import static edu.wpi.first.units.Units.Degrees;
 import com.pathplanner.lib.auto.AutoBuilder;
 import com.pathplanner.lib.auto.NamedCommands;
 import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.geometry.Pose3d;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Rotation3d;
 import edu.wpi.first.math.geometry.Translation2d;
+import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.networktables.DoubleArrayPublisher;
 import edu.wpi.first.networktables.NetworkTableInstance;
@@ -68,6 +71,7 @@ public class RobotContainer {
     // Publishes simulated 2D pose (Pose2d) to NetworkTables during SIM
     private StructPublisher<Pose2d> simPosePublisher = null;
     private DoubleArrayPublisher simPoseArrayPublisher = null; // [xMeters, yMeters, rotDegrees]
+    private StructPublisher<Pose3d> simPose3dPublisher = null; // includes pitch/roll from dynamics sim
     // Dynamics simulation (CG, tipping, elevator sway)
     private RobotDynamicsSim dynamicsSim = null;
 
@@ -118,6 +122,9 @@ public class RobotContainer {
                 simPoseArrayPublisher = NetworkTableInstance.getDefault()
                         .getDoubleArrayTopic("/Sim/RobotPoseArray")
                         .publish();
+                simPose3dPublisher = NetworkTableInstance.getDefault()
+                        .getStructTopic("/Sim/RobotPose3d", Pose3d.struct)
+                        .publish();
                 drive = new Drive(
                         new GyroIOSim(driveSimulation.getGyroSimulation()),
                         new ModuleIOTalonFXSim(
@@ -152,17 +159,24 @@ public class RobotContainer {
                                 Math.max(
                                         Math.abs(TunerConstants.BackLeft.LocationY),
                                         Math.abs(TunerConstants.BackRight.LocationY))));
-                // Mass split guess: 70% in base, 30% moving
-                double baseMassKg = 0.70 * 74.088;
-                double movingMassKg = 0.30 * 74.088;
+                // Detailed mass model (user provided):
+                // Base verticals 10 lb, first stage 10 lb, carriage 20 lb, drivebase remainder so total robot 210 lb.
+                // Convert to kg (1 lb = 0.45359237 kg)
+                final double LB_TO_KG = 0.45359237;
+                double baseVerticalsKg = 10.0 * LB_TO_KG; // stationary uprights
+                double firstStageKg = 10.0 * LB_TO_KG; // moving stage
+                double carriageKg = 10.0 * LB_TO_KG; // carriage
+                double drivebaseKg = ((210.0) * LB_TO_KG)
+                        - (baseVerticalsKg + firstStageKg + carriageKg); // remaining mass (170 lb) static at chassis
                 dynamicsSim = new RobotDynamicsSim(
                         halfLength,
                         halfWidth,
-                        baseMassKg,
-                        movingMassKg,
+                        drivebaseKg,
+                        baseVerticalsKg,
+                        firstStageKg,
+                        carriageKg,
                         ElevatorSim.MIN_TOP_M,
-                        ElevatorSim.MAX_TOP_M,
-                        0.0); // elevator base height reference
+                        ElevatorSim.MAX_TOP_M);
 
                 break;
 
@@ -397,12 +411,18 @@ public class RobotContainer {
                 // Map sway: X -> forward, Y -> lateral
                 elevatorSim.setSway(dynamicsSim.getSwayX(), dynamicsSim.getSwayY());
             }
-            // Log a synthetic pose that encodes pitch/roll in NetworkTables for 3D capable dashboards (if any)
-            Pose2d basePose = driveSimulation.getSimulatedDriveTrainPose();
-            Logger.recordOutput("DynamicsSim/BasePose2d", basePose); // original
-            // We can't embed pitch/roll in Pose2d; record separately for users wanting 3D visualization
-            // (Pitch positive front up, Roll positive left up)
-            // Values already logged individually in RobotDynamicsSim
+            // Publish a Pose3d that adds pitch (rotation about Y axis) & roll (rotation about X) to the base yaw.
+            if (simPose3dPublisher != null) {
+                Pose2d basePose = driveSimulation.getSimulatedDriveTrainPose();
+                // Retrieve recently logged pitch/roll via Logger? We don't have direct getters; approximate by reusing
+                // CG projection math would require exposing getters. For simplicity expose angles through new getters.
+                // (Add getters to dynamicsSim if absent.)
+                double pitchRad = dynamicsSim.getPitchRad();
+                double rollRad = dynamicsSim.getRollRad();
+                Rotation3d rot3d =
+                        new Rotation3d(rollRad, pitchRad, basePose.getRotation().getRadians());
+                simPose3dPublisher.set(new Pose3d(new Translation3d(basePose.getX(), basePose.getY(), 0.0), rot3d));
+            }
         }
         Logger.recordOutput("FieldSimulation/RobotPosition", driveSimulation.getSimulatedDriveTrainPose());
         Logger.recordOutput(
