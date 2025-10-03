@@ -131,9 +131,8 @@ public class Robot extends LoggedRobot {
     }
 
     /**
-     * This function is called periodically during autonomous. In simulation only, it will
-     * automatically transition to teleop after 15 seconds to mimic the field timing without
-     * requiring manual re-enable.
+     * This function is called periodically during autonomous. In simulation only, it will automatically transition to
+     * teleop after 15 seconds to mimic the field timing without requiring manual re-enable.
      */
     @Override
     public void autonomousPeriodic() {

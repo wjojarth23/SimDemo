@@ -34,6 +34,7 @@ import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
 import frc.robot.commands.DriveCommands;
 import frc.robot.generated.TunerConstants;
+import frc.robot.sim.RobotDynamicsSim;
 import frc.robot.subsystems.drive.*;
 import frc.robot.subsystems.elevator.ElevatorSim;
 import frc.robot.subsystems.vision.*;
@@ -67,6 +68,8 @@ public class RobotContainer {
     // Publishes simulated 2D pose (Pose2d) to NetworkTables during SIM
     private StructPublisher<Pose2d> simPosePublisher = null;
     private DoubleArrayPublisher simPoseArrayPublisher = null; // [xMeters, yMeters, rotDegrees]
+    // Dynamics simulation (CG, tipping, elevator sway)
+    private RobotDynamicsSim dynamicsSim = null;
 
     // Controller
     private final CommandXboxController controller = new CommandXboxController(0);
@@ -133,6 +136,33 @@ public class RobotContainer {
 
                 // Elevator (pure visualization sim)
                 elevatorSim = new ElevatorSim();
+
+                // Robot dynamics (approximate rectangle footprint using module translations extents)
+                double halfLength = Math.max(
+                        Math.abs(TunerConstants.FrontLeft.LocationX),
+                        Math.max(
+                                Math.abs(TunerConstants.FrontRight.LocationX),
+                                Math.max(
+                                        Math.abs(TunerConstants.BackLeft.LocationX),
+                                        Math.abs(TunerConstants.BackRight.LocationX))));
+                double halfWidth = Math.max(
+                        Math.abs(TunerConstants.FrontLeft.LocationY),
+                        Math.max(
+                                Math.abs(TunerConstants.FrontRight.LocationY),
+                                Math.max(
+                                        Math.abs(TunerConstants.BackLeft.LocationY),
+                                        Math.abs(TunerConstants.BackRight.LocationY))));
+                // Mass split guess: 70% in base, 30% moving
+                double baseMassKg = 0.70 * 74.088;
+                double movingMassKg = 0.30 * 74.088;
+                dynamicsSim = new RobotDynamicsSim(
+                        halfLength,
+                        halfWidth,
+                        baseMassKg,
+                        movingMassKg,
+                        ElevatorSim.MIN_TOP_M,
+                        ElevatorSim.MAX_TOP_M,
+                        0.0); // elevator base height reference
 
                 break;
 
@@ -358,6 +388,21 @@ public class RobotContainer {
                     pose.getX(), pose.getY(), pose.getRotation().getDegrees()
                 });
             }
+        }
+        // Update dynamics simulation (after driveSimulation updated inside arena call)
+        if (dynamicsSim != null && driveSimulation != null) {
+            double elevTop = elevatorSim != null ? elevatorSim.getSimTopMeters() : 0.0;
+            dynamicsSim.update(elevTop, driveSimulation);
+            if (elevatorSim != null) {
+                // Map sway: X -> forward, Y -> lateral
+                elevatorSim.setSway(dynamicsSim.getSwayX(), dynamicsSim.getSwayY());
+            }
+            // Log a synthetic pose that encodes pitch/roll in NetworkTables for 3D capable dashboards (if any)
+            Pose2d basePose = driveSimulation.getSimulatedDriveTrainPose();
+            Logger.recordOutput("DynamicsSim/BasePose2d", basePose); // original
+            // We can't embed pitch/roll in Pose2d; record separately for users wanting 3D visualization
+            // (Pitch positive front up, Roll positive left up)
+            // Values already logged individually in RobotDynamicsSim
         }
         Logger.recordOutput("FieldSimulation/RobotPosition", driveSimulation.getSimulatedDriveTrainPose());
         Logger.recordOutput(

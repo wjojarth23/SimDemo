@@ -11,10 +11,8 @@ import edu.wpi.first.wpilibj2.command.SubsystemBase;
 /**
  * Extremely simple, non-physical elevator simulation using Mechanism2d.
  *
- * <p>Geometry (all lengths in meters): - V1 (Base Vertical): fixed, length 1.0, starts at robot base (y = 0) and
- * extends to y = 1.0 - V2: length 1.0, its bottom "node" slides along V1 from y = 0..1, so V2 top is at y = v2Bottom +
- * 1.0 (max 2.0) - C (Carriage): length 0.25, its bottom slides along V2 from y = v2Bottom..v2Bottom + 1.0 Desired
- * height X is the absolute height (from robot base) of the TOP of C.
+ * <p>Visualization: Three separate pieces like a real cascading 2-stage elevator: V1 (base), V2 (second stage), and C
+ * (carriage). We add lateral "jiggle" by shifting the sliding stage roots.
  *
  * <p>Physics note for this sim: - We approximate CTRE Motion Magic with a trapezoidal profile (cruise V / accel A) and
  * a PD follower. - "Gravity" is modeled as a constant downward acceleration term that depends on which stages are
@@ -34,22 +32,25 @@ public class ElevatorSim extends SubsystemBase {
     private final Mechanism2d mechanism;
     private final MechanismRoot2d baseRoot;
 
-    @SuppressWarnings("unused")
+    // Restored multi-piece representation
     private final MechanismLigament2d v1;
-
     private final MechanismRoot2d v2Root;
-
-    @SuppressWarnings("unused")
     private final MechanismLigament2d v2;
-
     private final MechanismRoot2d cRoot;
-
-    @SuppressWarnings("unused")
     private final MechanismLigament2d c;
 
     // Fixed X position for all roots so we can update Y without querying X
     // Mirrored across the mechanism canvas to place elevator at the front of robot.
     private final double rootX = 0.8;
+
+    // Lateral sway drives tilt (lean) while keeping stages colinear.
+    private double swayLateralMeters = 0.0;
+
+    @SuppressWarnings("unused")
+    private double swayForwardMeters = 0.0; // forward/back not shown (front view)
+
+    // We no longer tilt; keep for compatibility if needed
+    private double mechanismAngleDeg = 90.0;
 
     // Commanded target (top-of-carriage height)
     private double desiredTopMeters = 0.0;
@@ -84,26 +85,24 @@ public class ElevatorSim extends SubsystemBase {
 
     public ElevatorSim() {
         // Width x Height of drawing space (meters-as-units for clarity). Give some margin above 2.25.
-        mechanism = new Mechanism2d(1.0, 2.5);
+        mechanism = new Mechanism2d(1.2, 2.5);
 
         // Slight X offset so it renders clearly
         double x = rootX;
 
-        // Base vertical (fixed) from y=0 to y=1.0
+        // Original style parts
         baseRoot = mechanism.getRoot("Base", x, 0.0);
         v1 = baseRoot.append(new MechanismLigament2d("V1", V1_LENGTH_M, 90));
         v1.setLineWeight(BASE_LINE_WEIGHT);
-
-        // V2: root position is the sliding bottom node along V1 (y in [0, 1])
+        v1.setColor(new Color8Bit(180, 180, 180));
         v2Root = mechanism.getRoot("V2Root", x, 0.0);
         v2 = v2Root.append(new MechanismLigament2d("V2", V2_LENGTH_M, 90));
         v2.setLineWeight(BASE_LINE_WEIGHT);
-
-        // C (carriage): root position slides along V2 (absolute y)
+        v2.setColor(new Color8Bit(155, 155, 155));
         cRoot = mechanism.getRoot("CRoot", x, 0.0);
         c = cRoot.append(new MechanismLigament2d("C", C_LENGTH_M, 90));
-        c.setLineWeight(BASE_LINE_WEIGHT * 2.0); // twice as thick as others
-        c.setColor(new Color8Bit(0, 0, 255)); // blue
+        c.setLineWeight(BASE_LINE_WEIGHT * 2.0);
+        c.setColor(new Color8Bit(0, 0, 255));
 
         // Publish Mechanism2d to NetworkTables via SmartDashboard
         SmartDashboard.putData("ElevatorMech2d", mechanism);
@@ -125,6 +124,16 @@ public class ElevatorSim extends SubsystemBase {
     /** Returns the current simulated top-of-carriage height (meters). */
     public double getSimTopMeters() {
         return simTopMeters;
+    }
+
+    /** Apply simulated sway offsets (forward/back, lateral). Forward component currently unused in 2D drawing. */
+    public void setSway(double forwardMeters, double lateralMeters) {
+        swayForwardMeters = clamp(forwardMeters, -0.3, 0.3); // not rendered in 2D
+        swayLateralMeters = clamp(lateralMeters, -0.3, 0.3);
+        // Map max sway to limited tilt (±11 deg)
+        double maxSway = 0.30;
+        double maxTiltDeg = 11.0;
+        mechanismAngleDeg = 90.0 + (swayLateralMeters / maxSway) * maxTiltDeg;
     }
 
     @Override
@@ -166,26 +175,33 @@ public class ElevatorSim extends SubsystemBase {
     }
 
     private void updateGeometry(double X) {
-        // Cascading logic computed from current simulated top-of-carriage height X
+        double v2BottomDist; // distance along tilted axis to V2 bottom
+        double cBottomDist; // distance along axis to carriage bottom
 
-        double v2BottomY; // absolute Y of V2 bottom
-        double cBottomY; // absolute Y of C bottom
-
-        if (X <= V1_LENGTH_M + C_LENGTH_M) { // 1.25 m -> only move C, V2 stays at base
-            v2BottomY = 0.0;
-            cBottomY = X - C_LENGTH_M; // place C so its top is X
-            if (cBottomY < 0.0) cBottomY = 0.0; // don't draw below base
+        if (X <= V1_LENGTH_M + C_LENGTH_M) { // carriage within first stage
+            v2BottomDist = 0.0;
+            cBottomDist = X - C_LENGTH_M;
+            if (cBottomDist < 0.0) cBottomDist = 0.0;
         } else {
-            // C pinned at top of V2, then move V2
-            v2BottomY = X - (V2_LENGTH_M + C_LENGTH_M); // X - 1.25, stays within [0, 1]
-            if (v2BottomY < 0.0) v2BottomY = 0.0;
-            if (v2BottomY > V1_LENGTH_M) v2BottomY = V1_LENGTH_M;
-            cBottomY = v2BottomY + V2_LENGTH_M; // carriage bottom at V2 top
+            v2BottomDist = X - (V2_LENGTH_M + C_LENGTH_M);
+            if (v2BottomDist < 0.0) v2BottomDist = 0.0;
+            if (v2BottomDist > V1_LENGTH_M) v2BottomDist = V1_LENGTH_M;
+            cBottomDist = v2BottomDist + V2_LENGTH_M;
         }
 
-        // Apply positions
-        v2Root.setPosition(rootX, v2BottomY);
-        cRoot.setPosition(rootX, cBottomY);
+        double angleRad = Math.toRadians(mechanismAngleDeg);
+        double dirX = Math.cos(angleRad);
+        double dirY = Math.sin(angleRad);
+
+        // Position roots along tilted axis (base stays fixed)
+        baseRoot.setPosition(rootX, 0.0);
+        v2Root.setPosition(rootX + dirX * v2BottomDist, dirY * v2BottomDist);
+        cRoot.setPosition(rootX + dirX * cBottomDist, dirY * cBottomDist);
+
+        // All ligaments share tilt angle
+        v1.setAngle(mechanismAngleDeg);
+        v2.setAngle(mechanismAngleDeg);
+        c.setAngle(mechanismAngleDeg);
 
         // (Optional) publish helpful numbers
         SmartDashboard.putNumber("Elevator/DesiredTopMeters", desiredTopMeters);
@@ -193,8 +209,10 @@ public class ElevatorSim extends SubsystemBase {
         SmartDashboard.putNumber("Elevator/ProfilePosition", profileSetpoint.position);
         SmartDashboard.putNumber("Elevator/ProfileVelocity", profileSetpoint.velocity);
         SmartDashboard.putNumber("Elevator/IsHeavyStage", (simTopMeters > (V1_LENGTH_M + C_LENGTH_M)) ? 1.0 : 0.0);
-        SmartDashboard.putNumber("Elevator/V2BottomY", v2BottomY);
-        SmartDashboard.putNumber("Elevator/CBottomY", cBottomY);
+        SmartDashboard.putNumber("Elevator/V2BottomDist", v2BottomDist);
+        SmartDashboard.putNumber("Elevator/CarriageBottomDist", cBottomDist);
+        SmartDashboard.putNumber("Elevator/SwayLateralM", swayLateralMeters);
+        SmartDashboard.putNumber("Elevator/TiltDeg", mechanismAngleDeg - 90.0);
     }
 
     private static double clamp(double v, double lo, double hi) {
