@@ -4,100 +4,13 @@
     "type": "sequential",
     "data": {
       "commands": [
-        {
-          "type": "deadline",
-          "data": {
-            "commands": [
-              {
-                "type": "path",
-                "data": {
-                  "pathName": "p1"
-                }
-              },
-              {
-                "type": "named",
-                "data": {
-                  "name": "Place"
-                }
-              }
-            ]
-          }
-        },
-        {
-          "type": "path",
-          "data": {
-            "pathName": "p1-hp"
-          }
-        },
-        {
-          "type": "deadline",
-          "data": {
-            "commands": [
-              {
-                "type": "path",
-                "data": {
-                  "pathName": "hp-d"
-                }
-              },
-              {
-                "type": "named",
-                "data": {
-                  "name": "Place"
-                }
-              }
-            ]
-          }
-        },
-        {
-          "type": "path",
-          "data": {
-            "pathName": "d-hp"
-          }
-        },
-        {
-          "type": "deadline",
-          "data": {
-            "commands": [
-              {
-                "type": "path",
-                "data": {
-                  "pathName": "hp-c"
-                }
-              },
-              {
-                "type": "named",
-                "data": {
-                  "name": "Place"
-                }
-              }
-            ]
-          }
-        },
-        {
-          "type": "path",
-          "data": {
-            "pathName": "c-hp"
-          }
-        },
-        {
-          "type": "deadline",
-          "data": {
-            "commands": [
-              {
-                "type": "path",
-                "data": {
-                  "pathName": "hp-b"
-                }
-              },
-              {
-                "type": "named",
-                "data": {
-                  "name": "Place"
-                }
-              }
-            ]
-          }
-        }
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "p1" } }, { "type": "named", "data": { "name": "L4" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "p1-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-d" } }, { "type": "named", "data": { "name": "L4" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "d-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-c" } }, { "type": "named", "data": { "name": "L4" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "c-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-b" } }, { "type": "named", "data": { "name": "L4" } } ] } }
       ]
     }
   },

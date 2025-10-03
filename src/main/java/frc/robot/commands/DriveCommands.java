@@ -342,7 +342,7 @@ public class DriveCommands {
                             // We compute our standoff along the tag's +X (normal) direction, so to face the tag
                             // our robot forward should point opposite that (+X), i.e. tagYaw + 180 degrees.
                             Rotation2d tagYaw = nearestTagPose.getRotation();
-                            Rotation2d desiredHeading = tagYaw.plus(Rotation2d.fromDegrees(0));
+                            Rotation2d desiredHeading = tagYaw.plus(Rotation2d.fromDegrees(180));
 
                             // PID calculate angular velocity (rad/s)
                             double omega = angleController.calculate(

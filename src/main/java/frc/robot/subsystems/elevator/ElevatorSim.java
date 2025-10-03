@@ -48,7 +48,8 @@ public class ElevatorSim extends SubsystemBase {
     private final MechanismLigament2d c;
 
     // Fixed X position for all roots so we can update Y without querying X
-    private final double rootX = 0.2;
+    // Mirrored across the mechanism canvas to place elevator at the front of robot.
+    private final double rootX = 0.8;
 
     // Commanded target (top-of-carriage height)
     private double desiredTopMeters = 0.0;
@@ -101,8 +102,9 @@ public class ElevatorSim extends SubsystemBase {
         c.setLineWeight(BASE_LINE_WEIGHT * 2.0); // twice as thick as others
         c.setColor(new Color8Bit(0, 0, 255)); // blue
 
-        // Publish Mechanism2d to NetworkTables via SmartDashboard
+    // Publish Mechanism2d to NetworkTables via SmartDashboard
         SmartDashboard.putData("ElevatorMech2d", mechanism);
+    SmartDashboard.putString("Elevator/Orientation", "Mirrored: Front");
     }
 
     /**
