@@ -57,9 +57,9 @@ public class ElevatorSim extends SubsystemBase {
     private double simTopMeters = 0.0;
     private double simVelMps = 0.0;
 
-    // MotionMagic-like profile
-    private static final double kCruiseVelMps = 1.0; // cruise velocity (tune as desired)
-    private static final double kMaxAccelMps2 = 2.5; // max accel (tune as desired)
+    // MotionMagic-like profile (slightly faster than before)
+    private static final double kCruiseVelMps = 1.3; // cruise velocity (was 1.0)
+    private static final double kMaxAccelMps2 = 3.2; // max accel (was 2.5)
     private final TrapezoidProfile.Constraints constraints =
             new TrapezoidProfile.Constraints(kCruiseVelMps, kMaxAccelMps2);
     private TrapezoidProfile.State profileSetpoint = new TrapezoidProfile.State(0.0, 0.0);
@@ -76,7 +76,7 @@ public class ElevatorSim extends SubsystemBase {
     // Output limits to keep things sane
     private static final double kMaxUpAccelMps2 = 6.0;
     private static final double kMaxDownAccelMps2 = -6.0;
-    private static final double kMaxVelMps = 2.0;
+    private static final double kMaxVelMps = 2.4; // allow a bit higher top speed
 
     public ElevatorSim() {
         // Width x Height of drawing space (meters-as-units for clarity). Give some margin above 2.25.

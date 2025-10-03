@@ -21,6 +21,7 @@ import com.pathplanner.lib.auto.AutoBuilder;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
+import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.networktables.DoubleArrayPublisher;
 import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.networktables.StructPublisher;
@@ -65,6 +66,17 @@ public class RobotContainer {
 
     // Dashboard inputs
     private final LoggedDashboardChooser<Command> autoChooser;
+
+    // Game state: whether robot currently holds a coral (SIM example feature)
+    private boolean hasCoral = true; // initialized to true
+    // Distance threshold to refill at human player station
+    private static final double HP_REFILL_RADIUS_METERS = 2.0;
+    // Must be stopped within this deadband to allow refill
+    private static final double STOP_LIN_DEADBAND_MPS = 0.10; // m/s
+    private static final double STOP_ANG_DEADBAND_RAD_PER_SEC = 0.20; // rad/s
+    // Elevator must be all the way down (top height near the "lowest" position) to intake/refill
+    private static final double ELEVATOR_DOWN_REQUIRED_TOP_M = 0.25; // matches our lowest button convenience
+    private static final double ELEVATOR_DOWN_TOLERANCE_M = 0.05; // +/- tolerance
 
     /** The container for the robot. Contains subsystems, OI devices, and commands. */
     public RobotContainer() {
@@ -187,7 +199,7 @@ public class RobotContainer {
             if (elevatorSim != null) {
                 // Step up one setpoint on POV Up press
                 controller
-                        .povUp()
+                        .leftTrigger()
                         .onTrue(Commands.runOnce(
                                 () -> {
                                     elevatorSetpointIndex =
@@ -198,7 +210,7 @@ public class RobotContainer {
 
                 // Step down one setpoint on POV Down press (quality-of-life addition)
                 controller
-                        .povDown()
+                        .rightTrigger()
                         .onTrue(Commands.runOnce(
                                 () -> {
                                     elevatorSetpointIndex = Math.max(elevatorSetpointIndex - 1, -1);
@@ -208,27 +220,44 @@ public class RobotContainer {
                                 },
                                 elevatorSim));
             }
-            // Y button: shoot/summon a Coral with its center at the carriage top (same X/Y/Z),
-            // 35° below horizontal in the opposite (rearward) direction at 8 m/s.
-            controller.y().onTrue(Commands.runOnce(() -> SimulatedArena.getInstance()
-                    .addGamePieceProjectile(new ReefscapeCoralOnFly(
-                            // Base XY = robot's current translation
-                            driveSimulation.getSimulatedDriveTrainPose().getTranslation(),
-                            // Carriage/outtake XY offset relative to robot center (keeps center at carriage top)
-                            new Translation2d(0.4, 0.0),
-                            // Use current chassis speeds (field-relative) for realism
-                            driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
-                            // Fire opposite to current heading (rotate 180°)
-                            driveSimulation
-                                    .getSimulatedDriveTrainPose()
-                                    .getRotation()
-                                    .plus(Rotation2d.fromDegrees(180)),
-                            // Z = carriage top height from the elevator sim (sim state, not just the goal)
-                            Meters.of(elevatorSim.getSimTopMeters()),
-                            // Exit speed 8 m/s
-                            MetersPerSecond.of(8.0),
-                            // 35° below horizontal
-                            Degrees.of(-35)))));
+            // Y button: summon a Coral only if we currently have one; on summon, consume it (hasCoral=false)
+            // Center at carriage top (same X/Y/Z), 35° below horizontal in opposite (rearward) direction at 8 m/s.
+            controller.y().onTrue(Commands.runOnce(() -> {
+                if (!hasCoral) {
+                    Logger.recordOutput("Gameplay/CoralSummonSkipped", true);
+                    return; // do not summon if we don't have a coral
+                }
+
+                SimulatedArena.getInstance()
+                        .addGamePieceProjectile(new ReefscapeCoralOnFly(
+                                // Base XY = robot's current translation
+                                driveSimulation.getSimulatedDriveTrainPose().getTranslation(),
+                                // Carriage/outtake XY offset relative to robot center (keeps center at carriage top)
+                                new Translation2d(0.4, 0.0),
+                                // Use current chassis speeds (field-relative) for realism
+                                driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
+                                // Fire opposite to current heading (rotate 180°)
+                                driveSimulation
+                                        .getSimulatedDriveTrainPose()
+                                        .getRotation()
+                                        .plus(Rotation2d.fromDegrees(180)),
+                                // Z = carriage top height from the elevator sim (sim state, not just the goal)
+                                Meters.of(elevatorSim.getSimTopMeters()),
+                                // Exit speed 8 m/s
+                                MetersPerSecond.of(8.0),
+                                // 35° below horizontal
+                                Degrees.of(-35)));
+
+                hasCoral = false; // consume coral
+                Logger.recordOutput("Gameplay/HasCoral", hasCoral);
+
+                // After placing, auto-lower the elevator to the same position as B (0.25 m)
+                if (elevatorSim != null) {
+                    elevatorSim.setDesiredTopMeters(0.25);
+                    // Keep stepping behavior consistent with B button convenience
+                    elevatorSetpointIndex = -1;
+                }
+            }));
             // B button: teleport elevator to lowest position (top of carriage = 0.25 m)
             if (elevatorSim != null) {
                 controller
@@ -264,6 +293,8 @@ public class RobotContainer {
         if (Constants.currentMode != Constants.Mode.SIM) return;
 
         SimulatedArena.getInstance().simulationPeriodic();
+        // Auto-refill coral if within 2 meters of a human player station
+        updateCoralReloadState();
         // Publish pose to NetworkTables for external consumers (e.g., dashboards)
         if (simPosePublisher != null) {
             Pose2d pose = driveSimulation.getSimulatedDriveTrainPose();
@@ -279,5 +310,96 @@ public class RobotContainer {
                 "FieldSimulation/Coral", SimulatedArena.getInstance().getGamePiecesArrayByType("Coral"));
         Logger.recordOutput(
                 "FieldSimulation/Algae", SimulatedArena.getInstance().getGamePiecesArrayByType("Algae"));
+    }
+
+    /**
+     * Updates the hasCoral state by checking distance to human player stations. If within HP_REFILL_RADIUS_METERS,
+     * refill (set hasCoral=true). Uses AprilTag layout to heuristically pick two stations at the min/max field X.
+     */
+    private void updateCoralReloadState() {
+        // Always log the current state for visibility
+        Logger.recordOutput("Gameplay/HasCoral", hasCoral);
+
+        // Only attempt refill if we currently don't have a coral
+        if (hasCoral) return;
+
+        // Determine current robot translation (SIM path uses driveSimulation pose; otherwise odometry pose)
+        Translation2d robotXY;
+        if (driveSimulation != null) {
+            robotXY = driveSimulation.getSimulatedDriveTrainPose().getTranslation();
+        } else {
+            robotXY = drive.getPose().getTranslation();
+        }
+
+        // Get candidate human player station positions
+        Translation2d[] hpStations = getHumanPlayerStationsFromTags();
+        double minDist = Double.POSITIVE_INFINITY;
+        for (Translation2d hp : hpStations) {
+            if (hp == null) continue;
+            minDist = Math.min(minDist, hp.getDistance(robotXY));
+        }
+
+        // Require robot to be stopped within small deadbands before allowing refill
+        double linSpeed, angSpeed;
+        if (driveSimulation != null) {
+            ChassisSpeeds speeds = driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative();
+            linSpeed = Math.hypot(speeds.vxMetersPerSecond, speeds.vyMetersPerSecond);
+            angSpeed = Math.abs(speeds.omegaRadiansPerSecond);
+        } else {
+            ChassisSpeeds speeds = drive.getMeasuredChassisSpeeds();
+            linSpeed = Math.hypot(speeds.vxMetersPerSecond, speeds.vyMetersPerSecond);
+            angSpeed = Math.abs(speeds.omegaRadiansPerSecond);
+        }
+
+        boolean isStopped = linSpeed <= STOP_LIN_DEADBAND_MPS && angSpeed <= STOP_ANG_DEADBAND_RAD_PER_SEC;
+
+        // Require elevator fully down to intake/refill
+        boolean elevatorDown = true;
+        if (elevatorSim != null) {
+            double top = elevatorSim.getSimTopMeters();
+            elevatorDown = top <= (ELEVATOR_DOWN_REQUIRED_TOP_M + ELEVATOR_DOWN_TOLERANCE_M);
+        }
+
+        if (minDist <= HP_REFILL_RADIUS_METERS && isStopped && elevatorDown) {
+            hasCoral = true;
+            Logger.recordOutput("Gameplay/HasCoral", hasCoral);
+        }
+    }
+
+    /**
+     * Heuristically returns two human player station positions by taking the AprilTags with the smallest and largest
+     * field X positions. If tag layout is unavailable, falls back to approximate endpoints.
+     */
+    private Translation2d[] getHumanPlayerStationsFromTags() {
+        try {
+            var tags = VisionConstants.aprilTagLayout.getTags();
+            if (tags == null || tags.isEmpty()) {
+                return defaultHumanPlayerStationsFallback();
+            }
+            double minX = Double.POSITIVE_INFINITY;
+            double maxX = Double.NEGATIVE_INFINITY;
+            Translation2d minXPos = null;
+            Translation2d maxXPos = null;
+            for (var tag : tags) {
+                var pos = tag.pose.toPose2d().getTranslation();
+                double x = pos.getX();
+                if (x < minX) {
+                    minX = x;
+                    minXPos = pos;
+                }
+                if (x > maxX) {
+                    maxX = x;
+                    maxXPos = pos;
+                }
+            }
+            return new Translation2d[] {minXPos, maxXPos};
+        } catch (Exception e) {
+            return defaultHumanPlayerStationsFallback();
+        }
+    }
+
+    private Translation2d[] defaultHumanPlayerStationsFallback() {
+        // Rough, safe defaults: near both driver station ends of a typical FRC field
+        return new Translation2d[] {new Translation2d(1.0, 1.5), new Translation2d(15.5, 1.5)};
     }
 }
