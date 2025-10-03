@@ -4,13 +4,14 @@
     "type": "sequential",
     "data": {
       "commands": [
-        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "p1" } }, { "type": "named", "data": { "name": "L4" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "p1" } }, { "type": "named", "data": { "name": "L3" } } ] } },
         { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "p1-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } },
-        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-d" } }, { "type": "named", "data": { "name": "L4" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-d" } }, { "type": "named", "data": { "name": "L3" } } ] } },
         { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "d-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } },
-        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-c" } }, { "type": "named", "data": { "name": "L4" } } ] } },
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-c" } }, { "type": "named", "data": { "name": "L3" } } ] } },
         { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "c-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } },
-        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-b" } }, { "type": "named", "data": { "name": "L4" } } ] } }
+        { "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "hp-b" } }, { "type": "named", "data": { "name": "L3" } } ] } }
+        ,{ "type": "deadline", "data": { "commands": [ { "type": "path", "data": { "pathName": "b-hp" } }, { "type": "named", "data": { "name": "Place" } } ] } }
       ]
     }
   },

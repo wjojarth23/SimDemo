@@ -32,6 +32,7 @@ import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
+import java.util.Set;
 import frc.robot.commands.DriveCommands;
 import frc.robot.generated.TunerConstants;
 import frc.robot.subsystems.drive.*;
@@ -53,8 +54,13 @@ public class RobotContainer {
     private final Drive drive;
     private final Vision vision;
     private ElevatorSim elevatorSim = null;
+    // Lead time (seconds BEFORE path end) conceptually desired for elevator to finish; since we can't know
+    // path duration here, we implement a simple fixed delay from the start of the path before commanding the lift.
+    // Tune this so the elevator reaches L3 right as the path finishes. Increase to start later if it still arrives early.
+    private static final double AUTO_L3_DELAY_SEC = 0.75; // initial guess, tune per path length
     // Elevator control (SIM): discrete setpoints and current index for POV stepping
-    private final double[] elevatorSetpointsMeters = new double[] {0.60, 1.00, 1.50, 2.1};
+    // L1, L2, L3, L4 (meters)
+    private final double[] elevatorSetpointsMeters = new double[] {0.60, 0.90, 1.40, 2.00};
     private int elevatorSetpointIndex = -1; // -1 indicates "below first" so first UP goes to index 0
 
     private SwerveDriveSimulation driveSimulation = null;
@@ -185,9 +191,9 @@ public class RobotContainer {
                     if (!hasCoral) return;
                     try {
                         Pose2d pose = driveSimulation.getSimulatedDriveTrainPose();
-                        SimulatedArena.getInstance().addGamePieceProjectile(new ReefscapeCoralOnFly(
-                                pose.getTranslation(),
-                                new Translation2d(-0.4, 0.0), // mirrored front offset
+            SimulatedArena.getInstance().addGamePieceProjectile(new ReefscapeCoralOnFly(
+                pose.getTranslation(),
+                new Translation2d(0.4, 0.0), // front offset (was mirrored negative)
                                 driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
                                 pose.getRotation(),
                                 Meters.of(elevatorSim != null ? elevatorSim.getSimTopMeters() : 1.0),
@@ -214,13 +220,30 @@ public class RobotContainer {
      * Generic builder for elevator level commands (L1-L4). Index maps to elevatorSetpointsMeters order: 0=L1,1=L2,2=L3,3=L4.
      */
     private Command buildLevelCommand(int levelIndex) {
-        return Commands.runOnce(() -> {
-            if (elevatorSim != null) {
-                int idx = Math.max(0, Math.min(levelIndex, elevatorSetpointsMeters.length - 1));
-                elevatorSim.setDesiredTopMeters(elevatorSetpointsMeters[idx]);
-                elevatorSetpointIndex = idx; // keep POV stepping coherent
-            }
-        }).withName("L" + (levelIndex + 1));
+        // Make the level command set the desired position and then stay active until interrupted.
+        // This ensures that when used in a ParallelDeadlineGroup with a path as the deadline,
+        // the level command will finish (be interrupted) at the same time the path finishes.
+        return Commands.sequence(
+                // Delay in autonomous mode so lift starts later in the path instead of immediately.
+                Commands.defer(() -> {
+                    // Only apply the delay for autonomous; in teleop we want immediate response.
+                    if (edu.wpi.first.wpilibj.DriverStation.isAutonomous()) {
+                        return Commands.waitSeconds(AUTO_L3_DELAY_SEC);
+                    } else {
+                        return Commands.none();
+                    }
+                }, Set.of()),
+                // Set the desired elevator position once
+                Commands.runOnce(() -> {
+                    if (elevatorSim != null) {
+                        int idx = Math.max(0, Math.min(levelIndex, elevatorSetpointsMeters.length - 1));
+                        elevatorSim.setDesiredTopMeters(elevatorSetpointsMeters[idx]);
+                        elevatorSetpointIndex = idx; // keep POV stepping coherent
+                    }
+                }),
+                // Remain active until the group interrupts us (i.e., the path deadline finishes)
+                Commands.run(() -> {})
+        ).withName("L" + (levelIndex + 1));
     }
 
     /**
@@ -233,14 +256,14 @@ public class RobotContainer {
         drive.setDefaultCommand(DriveCommands.joystickDrive(
                 drive, () -> -controller.getLeftY(), () -> -controller.getLeftX(), () -> -controller.getRightX()));
 
-        // Lock to 0° when A button is held
-        controller
-                .a()
-                .whileTrue(DriveCommands.joystickDriveAtAngle(
-                        drive, () -> -controller.getLeftY(), () -> -controller.getLeftX(), () -> new Rotation2d()));
+    // Button mappings: Y/X/B/A -> elevator levels 4/3/2/1 (only these actions on these buttons)
+    controller.y().onTrue(buildLevelCommand(3)); // L4
+    controller.x().onTrue(buildLevelCommand(2)); // L3
+    controller.b().onTrue(buildLevelCommand(1)); // L2
+    controller.a().onTrue(buildLevelCommand(0)); // L1
 
-        // Switch to X pattern when X button is pressed
-        controller.x().onTrue(Commands.runOnce(drive::stopWithX, drive));
+    // Left trigger to Place (spawn/eject) — nothing else should be bound to XYAB
+    controller.leftTrigger().onTrue(buildPlaceCommand());
 
         // Auto-align to nearest AprilTag while holding right trigger/bumper style: keep existing right bumper binding
         controller.rightBumper().whileTrue(DriveCommands.autoAlignToNearestTagWithLateralOffset(drive, vision, 0.18));
@@ -283,55 +306,7 @@ public class RobotContainer {
                                 },
                                 elevatorSim));
             }
-            // Y button: summon a Coral only if we currently have one; on summon, consume it (hasCoral=false)
-            // Center at carriage top (same X/Y/Z), mirrored to front: 35° below horizontal in forward direction at 8
-            // m/s.
-            controller.y().onTrue(Commands.runOnce(() -> {
-                if (!hasCoral) {
-                    Logger.recordOutput("Gameplay/CoralSummonSkipped", true);
-                    return; // do not summon if we don't have a coral
-                }
-
-                SimulatedArena.getInstance()
-                        .addGamePieceProjectile(new ReefscapeCoralOnFly(
-                                // Base XY = robot's current translation
-                                driveSimulation.getSimulatedDriveTrainPose().getTranslation(),
-                                // Carriage/outtake XY offset relative to robot center (keeps center at carriage top)
-                                // Mirror to the front of the robot
-                                new Translation2d(-0.4, 0.0),
-                                // Use current chassis speeds (field-relative) for realism
-                                driveSimulation.getDriveTrainSimulatedChassisSpeedsFieldRelative(),
-                                // Fire along current heading (forward)
-                                driveSimulation.getSimulatedDriveTrainPose().getRotation(),
-                                // Z = carriage top height from the elevator sim (sim state, not just the goal)
-                                Meters.of(elevatorSim.getSimTopMeters()),
-                                // Exit speed 8 m/s
-                                MetersPerSecond.of(8.0),
-                                // 35° below horizontal
-                                Degrees.of(-35)));
-
-                hasCoral = false; // consume coral
-                Logger.recordOutput("Gameplay/HasCoral", hasCoral);
-
-                // After placing, auto-lower the elevator to the same position as B (lowest height)
-                if (elevatorSim != null) {
-                    elevatorSim.setDesiredTopMeters(ELEVATOR_DOWN_REQUIRED_TOP_M);
-                    // Keep stepping behavior consistent with B button convenience
-                    elevatorSetpointIndex = -1;
-                }
-            }));
-            // B button: teleport elevator to lowest position (top of carriage = 0.25 m)
-            if (elevatorSim != null) {
-                controller
-                        .b()
-                        .onTrue(Commands.runOnce(
-                                () -> {
-                                    elevatorSim.setDesiredTopMeters(ELEVATOR_DOWN_REQUIRED_TOP_M);
-                                    // Reset stepping so next POV Up goes to the first setpoint (0.60 m)
-                                    elevatorSetpointIndex = -1;
-                                },
-                                elevatorSim));
-            }
+            // Note: Y/X/B/A now bound to level commands above. No other actions here for those buttons.
         }
     }
 
@@ -341,7 +316,16 @@ public class RobotContainer {
      * @return the command to run in autonomous
      */
     public Command getAutonomousCommand() {
-        return autoChooser.get();
+        Command base = autoChooser.get();
+        if (base == null) {
+            return null;
+        }
+
+        // Protect against running beyond the 15s autonomous window and ensure the
+        // drivetrain is explicitly stopped when autonomous finishes.
+        // This will time-limit the autonomous command to 15 seconds and then run
+        // a one-shot that stops the drive subsystem.
+        return base.withTimeout(15.0).andThen(Commands.runOnce(() -> drive.stop(), drive));
     }
 
     public void resetSimulationField() {

@@ -47,7 +47,8 @@ public class DriveCommands {
     // Auto-align translational controls
     private static final double AUTO_ALIGN_MAX_LIN_VEL = 2.0; // m/s
     private static final double AUTO_ALIGN_MAX_LIN_ACC = 3.0; // m/s^2
-    private static final double AUTO_ALIGN_CLEARANCE = 0.10; // m bumper-to-tag clearance
+    // Reduce clearance by 8cm per request (was 0.10 m). This sets bumper-to-tag clearance to 0.02 m.
+    private static final double AUTO_ALIGN_CLEARANCE = 0.02; // m bumper-to-tag clearance
     // Approximate center-to-front-bumper distance (adjust for your robot)
     private static final double ROBOT_CENTER_TO_FRONT = 0.40; // m
     private static final double FF_START_DELAY = 2.0; // Secs
