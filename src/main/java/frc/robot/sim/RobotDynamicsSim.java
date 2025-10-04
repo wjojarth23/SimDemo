@@ -153,23 +153,23 @@ public class RobotDynamicsSim {
         double stageCgH = v2BottomDist + 0.5 * ElevatorSim.V2_LENGTH_M; // rises once v2BottomDist > 0
         double carriageCgH = cBottomDist + 0.5 * ElevatorSim.C_LENGTH_M;
 
-    cgHeightMeters = (drivebaseCgH * drivebaseMassKg
-            + baseVerticalsCgH * baseVerticalsMassKg
-            + stageCgH * stageMassKg
-            + carriageCgH * carriageMassKg)
-        / totalMassKg;
+        cgHeightMeters = (drivebaseCgH * drivebaseMassKg
+                        + baseVerticalsCgH * baseVerticalsMassKg
+                        + stageCgH * stageMassKg
+                        + carriageCgH * carriageMassKg)
+                / totalMassKg;
 
-    // Baseline horizontal CG due to non-centered elevator (drivebase assumed centered at 0,0).
-    staticCgX = (drivebaseMassKg * 0.0
-            + baseVerticalsMassKg * elevatorXOffsetMeters
-            + stageMassKg * elevatorXOffsetMeters
-            + carriageMassKg * elevatorXOffsetMeters)
-        / totalMassKg;
-    staticCgY = (drivebaseMassKg * 0.0
-            + baseVerticalsMassKg * elevatorYOffsetMeters
-            + stageMassKg * elevatorYOffsetMeters
-            + carriageMassKg * elevatorYOffsetMeters)
-        / totalMassKg;
+        // Baseline horizontal CG due to non-centered elevator (drivebase assumed centered at 0,0).
+        staticCgX = (drivebaseMassKg * 0.0
+                        + baseVerticalsMassKg * elevatorXOffsetMeters
+                        + stageMassKg * elevatorXOffsetMeters
+                        + carriageMassKg * elevatorXOffsetMeters)
+                / totalMassKg;
+        staticCgY = (drivebaseMassKg * 0.0
+                        + baseVerticalsMassKg * elevatorYOffsetMeters
+                        + stageMassKg * elevatorYOffsetMeters
+                        + carriageMassKg * elevatorYOffsetMeters)
+                / totalMassKg;
 
         // Elevator extension fraction (for scaling sway coupling / tilt amplification if desired)
         double elevFrac = (X - elevatorMinTopMeters) / (elevatorMaxTopMeters - elevatorMinTopMeters);
@@ -185,26 +185,26 @@ public class RobotDynamicsSim {
         }
 
         // Static tipping acceleration thresholds (forward/back & lateral). a_tip = g * halfExtent / h_cg.
-    // Asymmetric tipping distances (front/back, left/right) based on static CG shift.
-    double distFront = Math.max(1e-4, halfLength - staticCgX); // distance from CG projection to front edge
-    double distBack = Math.max(1e-4, halfLength + staticCgX); // to back edge
-    double distLeft = Math.max(1e-4, halfWidth - staticCgY); // to left edge
-    double distRight = Math.max(1e-4, halfWidth + staticCgY); // to right edge
-    double aTipForward = (cgHeightMeters > 1e-4) ? g * distFront / cgHeightMeters : 1e9;
-    double aTipBackward = (cgHeightMeters > 1e-4) ? g * distBack / cgHeightMeters : 1e9;
-    double aTipLeft = (cgHeightMeters > 1e-4) ? g * distLeft / cgHeightMeters : 1e9;
-    double aTipRight = (cgHeightMeters > 1e-4) ? g * distRight / cgHeightMeters : 1e9;
+        // Asymmetric tipping distances (front/back, left/right) based on static CG shift.
+        double distFront = Math.max(1e-4, halfLength - staticCgX); // distance from CG projection to front edge
+        double distBack = Math.max(1e-4, halfLength + staticCgX); // to back edge
+        double distLeft = Math.max(1e-4, halfWidth - staticCgY); // to left edge
+        double distRight = Math.max(1e-4, halfWidth + staticCgY); // to right edge
+        double aTipForward = (cgHeightMeters > 1e-4) ? g * distFront / cgHeightMeters : 1e9;
+        double aTipBackward = (cgHeightMeters > 1e-4) ? g * distBack / cgHeightMeters : 1e9;
+        double aTipLeft = (cgHeightMeters > 1e-4) ? g * distLeft / cgHeightMeters : 1e9;
+        double aTipRight = (cgHeightMeters > 1e-4) ? g * distRight / cgHeightMeters : 1e9;
 
         // Ratios of current accel to tipping accel. Use sign so direction preserved.
         // Decelerating from forward motion (ax negative) => inertial force forward => front-down pitch (positive angle
         // front up?)
         // Define positive pitch as front up, so use ratioPitch = -filtAx / aTipForward.
-    // Choose tipping limit depending on accel sign (forward decel vs forward accel)
-    double chosenTipPitch = (filtAx < 0) ? aTipForward : aTipBackward; // decel (ax<0) risks front, accel risks back
-    double ratioPitch = (chosenTipPitch > 1e-6) ? clamp(-filtAx / chosenTipPitch, -2.0, 2.0) : 0.0;
-    // Lateral: ay>0 (accel left) inertial force right -> tipping about right edge, so use right limit
-    double chosenTipRoll = (filtAy > 0) ? aTipRight : aTipLeft;
-    double ratioRoll = (chosenTipRoll > 1e-6) ? clamp(-filtAy / chosenTipRoll, -2.0, 2.0) : 0.0;
+        // Choose tipping limit depending on accel sign (forward decel vs forward accel)
+        double chosenTipPitch = (filtAx < 0) ? aTipForward : aTipBackward; // decel (ax<0) risks front, accel risks back
+        double ratioPitch = (chosenTipPitch > 1e-6) ? clamp(-filtAx / chosenTipPitch, -2.0, 2.0) : 0.0;
+        // Lateral: ay>0 (accel left) inertial force right -> tipping about right edge, so use right limit
+        double chosenTipRoll = (filtAy > 0) ? aTipRight : aTipLeft;
+        double ratioRoll = (chosenTipRoll > 1e-6) ? clamp(-filtAy / chosenTipRoll, -2.0, 2.0) : 0.0;
 
         // Compliance scaling (slightly larger when elevator raised to mimic leverage / suspension softening)
         double compliance = BASE_COMPLIANCE + EXTRA_COMPLIANCE_WHEN_RAISED * elevFrac;
@@ -214,8 +214,8 @@ public class RobotDynamicsSim {
         estRollRad = clamp(ratioRoll * compliance, -maxAngleRad, maxAngleRad);
 
         // Horizontal CG shift small-angle approx (no tan, maintain linearity) plus sway contribution
-    cgXOffset = staticCgX + cgHeightMeters * estPitchRad + swayX;
-    cgYOffset = staticCgY + cgHeightMeters * estRollRad + swayY;
+        cgXOffset = staticCgX + cgHeightMeters * estPitchRad + swayX;
+        cgYOffset = staticCgY + cgHeightMeters * estRollRad + swayY;
 
         // Update sway dynamics driven by accelerations (treat inertial accel as external force)
         double wn = swayNaturalFreqRadPerSec;
@@ -251,8 +251,8 @@ public class RobotDynamicsSim {
         Logger.recordOutput("DynamicsSim/CGHeightM", cgHeightMeters);
         Logger.recordOutput("DynamicsSim/CGOffsetX", cgXOffset);
         Logger.recordOutput("DynamicsSim/CGOffsetY", cgYOffset);
-    Logger.recordOutput("DynamicsSim/StaticCGOffsetX", staticCgX);
-    Logger.recordOutput("DynamicsSim/StaticCGOffsetY", staticCgY);
+        Logger.recordOutput("DynamicsSim/StaticCGOffsetX", staticCgX);
+        Logger.recordOutput("DynamicsSim/StaticCGOffsetY", staticCgY);
         Logger.recordOutput("DynamicsSim/TotalMassKg", totalMassKg);
         Logger.recordOutput("DynamicsSim/CGOffset", new Translation2d(cgXOffset, cgYOffset));
         Logger.recordOutput("DynamicsSim/SwayX", swayX);
