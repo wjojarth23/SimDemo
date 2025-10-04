@@ -177,6 +177,8 @@ public class RobotContainer {
                         carriageKg,
                         ElevatorSim.MIN_TOP_M,
                         ElevatorSim.MAX_TOP_M);
+        // Apply real elevator mounting offsets (forward, lateral). Lateral assumed centered (0.0).
+        dynamicsSim.setElevatorOffsets(ElevatorSim.FORWARD_MOUNT_OFFSET_M, 0.0);
 
                 break;
 

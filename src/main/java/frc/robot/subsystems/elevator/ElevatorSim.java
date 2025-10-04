@@ -24,6 +24,16 @@ public class ElevatorSim extends SubsystemBase {
     public static final double V2_LENGTH_M = 1.0;
     public static final double C_LENGTH_M = 0.25;
 
+    /**
+     * Approximate forward mounting offset of the elevator structure relative to the drivetrain geometric center (m).
+     * 
+     * The Mechanism2d visualization places the elevator base root at x = {@code rootX = 0.8} in a canvas of width
+     * 1.2 m. Treating the robot longitudinal center as the canvas midpoint (0.6 m), the forward offset is
+     * 0.8 - 0.6 = 0.20 m. This is exposed so the dynamics simulation can model asymmetric tipping limits when the
+     * elevator mass is forward of the chassis center.
+     */
+    public static final double FORWARD_MOUNT_OFFSET_M = 0.20;
+
     public static final double MIN_TOP_M = 0.0; // Minimum requested top of C (clamped)
     public static final double MAX_TOP_M = V1_LENGTH_M + V2_LENGTH_M + C_LENGTH_M; // 2.25 m
 
